@@ -194,7 +194,7 @@ export class PrismaUserRepository implements UserRepository {
     return this.toDomainResult(record, 'read');
   }
 
-  async storeRefreshToken(
+  async startSession(
     userId: string,
     expectedTokenVersion: number,
     newHash: string,
@@ -206,12 +206,15 @@ export class PrismaUserRepository implements UserRepository {
     }
 
     try {
+      // Compare-and-swap: un único UPDATE ... WHERE tokenVersion = leída. Si
+      // dos logins concurrentes leyeron la misma versión, solo uno ve count 1.
       const { count } = await this._prismaService.user.updateMany({
         where: {
           id: idResult.getValue(),
           tokenVersion: expectedTokenVersion,
         },
         data: {
+          tokenVersion: { increment: 1 },
           hashedRefreshToken: newHash,
           refreshTokenExpiresAt: newExpiresAt,
         },
@@ -267,6 +270,7 @@ export class PrismaUserRepository implements UserRepository {
 
   async revokeAllSessions(
     userId: string,
+    expectedTokenVersion?: number,
   ): Promise<Result<boolean, RepositoryError>> {
     const idResult = this.validateId(userId, 'update');
     if (idResult.isFailure()) {
@@ -275,7 +279,10 @@ export class PrismaUserRepository implements UserRepository {
 
     try {
       const { count } = await this._prismaService.user.updateMany({
-        where: { id: idResult.getValue() },
+        where:
+          expectedTokenVersion === undefined
+            ? { id: idResult.getValue() }
+            : { id: idResult.getValue(), tokenVersion: expectedTokenVersion },
         data: {
           tokenVersion: { increment: 1 },
           hashedRefreshToken: null,

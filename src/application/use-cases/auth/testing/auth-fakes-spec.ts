@@ -92,7 +92,7 @@ export class InMemoryUserRepository implements UserRepository {
     );
   }
 
-  async storeRefreshToken(
+  async startSession(
     userId: string,
     expectedTokenVersion: number,
     newHash: string,
@@ -105,6 +105,7 @@ export class InMemoryUserRepository implements UserRepository {
     ) {
       return Result.ok(false);
     }
+    this.row.tokenVersion += 1;
     this.row.hashedRefreshToken = newHash;
     this.row.refreshTokenExpiresAt = newExpiresAt;
     return Result.ok(true);
@@ -135,8 +136,14 @@ export class InMemoryUserRepository implements UserRepository {
 
   async revokeAllSessions(
     userId: string,
+    expectedTokenVersion?: number,
   ): Promise<Result<boolean, RepositoryError>> {
-    if (!this.row || this.row.id !== userId) {
+    if (
+      !this.row ||
+      this.row.id !== userId ||
+      (expectedTokenVersion !== undefined &&
+        this.row.tokenVersion !== expectedTokenVersion)
+    ) {
       return Result.ok(false);
     }
     this.row.tokenVersion += 1;
