@@ -95,7 +95,7 @@ describe('PrismaUserRepository (campos de sesión)', () => {
     expect(result.getValue()).toBe(false);
   });
 
-  it('startSession incrementa tokenVersion y guarda el hash con CAS sobre la versión', async () => {
+  it('startSession incrementa tokenVersion y guarda el hash con CAS sobre la versión (solo usuarios activos)', async () => {
     const { repository, delegate } = setup();
     delegate.updateMany.mockResolvedValue({ count: 1 });
     const expiresAt = new Date(Date.now() + 7 * 24 * 3600_000);
@@ -109,7 +109,7 @@ describe('PrismaUserRepository (campos de sesión)', () => {
 
     expect(result.getValue()).toBe(true);
     expect(delegate.updateMany).toHaveBeenCalledWith({
-      where: { id: USER_ID, tokenVersion: 3 },
+      where: { id: USER_ID, tokenVersion: 3, isActive: true },
       data: {
         tokenVersion: { increment: 1 },
         hashedRefreshToken: REFRESH_HASH,
