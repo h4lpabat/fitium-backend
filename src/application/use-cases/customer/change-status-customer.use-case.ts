@@ -3,6 +3,7 @@ import { Result } from 'src/shared/result';
 import { CreateCustomerOutput } from './dtos/create-customer.output';
 import { ApplicationError } from 'src/application/errors/application.error';
 import { CustomerMapper } from 'src/application/mappers/customer.mapper';
+import { fromRepositoryError } from 'src/application/errors/error.mapper';
 
 export class ChangeStatusCustomerUseCase {
   constructor(private readonly _customerRepository: CustomerRepository) {}
@@ -13,17 +14,13 @@ export class ChangeStatusCustomerUseCase {
     const customerResult = await this._customerRepository.findById(id);
 
     if (customerResult.isFailure()) {
-      return Result.fail(
-        new ApplicationError('Error interno', 'INFRASTRUCTURE'),
-      );
+      return Result.fail(fromRepositoryError(customerResult.getError()));
     }
 
     const customer = customerResult.getValue();
 
     if (customer === null) {
-      return Result.fail(
-        new ApplicationError('Cliente no encontrado', 'NOT_FOUND'),
-      );
+      return Result.fail(ApplicationError.notFound('Cliente no encontrado'));
     }
 
     let updatedCustomer = customer;
@@ -49,13 +46,7 @@ export class ChangeStatusCustomerUseCase {
     const updateResult =
       await this._customerRepository.updateStatus(updatedCustomer);
     if (updateResult.isFailure()) {
-      const kind =
-        updateResult.getError().code === 'NOT_FOUND'
-          ? 'NOT_FOUND'
-          : 'INFRASTRUCTURE';
-      return Result.fail(
-        new ApplicationError('No se pudo actualizar el cliente', kind),
-      );
+      return Result.fail(fromRepositoryError(updateResult.getError()));
     }
 
     return Result.ok(CustomerMapper.toResponseDTO(updateResult.getValue()));

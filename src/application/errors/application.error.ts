@@ -12,13 +12,21 @@ export interface ApplicationErrorOptions {
   details?: unknown;
 }
 
+/**
+ * Error de la capa de aplicación. `kind` decide el status HTTP (ver
+ * `KIND_TO_HTTP`) y `code` es el identificador estable que ve el cliente.
+ *
+ * `code` es obligatorio: un valor por defecto hacía que errores 404/409
+ * salieran con `INTERNAL_ERROR`. Para errores que vienen de capas inferiores
+ * no se construye a mano: usar `fromRepositoryError` / `fromDomainError`.
+ */
 export class ApplicationError extends Error {
   public readonly details?: unknown;
 
   constructor(
     message: string,
     public readonly kind: ApplicationErrorKind,
-    public readonly code: string = 'INTERNAL_ERROR',
+    public readonly code: string,
     options?: ApplicationErrorOptions,
   ) {
     super(message, options);

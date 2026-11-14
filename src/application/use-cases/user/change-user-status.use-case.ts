@@ -1,6 +1,10 @@
 import { ApplicationError } from 'src/application/errors/application.error';
 import { UserRepository } from 'src/domain/repositories/user.repository';
 import { Result } from 'src/shared/result';
+import {
+  fromDomainError,
+  fromRepositoryError,
+} from 'src/application/errors/error.mapper';
 
 export class ChangeUserStatusUseCase {
   constructor(private readonly userRepository: UserRepository) {}
@@ -9,9 +13,7 @@ export class ChangeUserStatusUseCase {
     const userResult = await this.userRepository.findById(id);
 
     if (userResult.isFailure()) {
-      return Result.fail(
-        new ApplicationError(userResult.getError().message, 'CONFLICT'),
-      );
+      return Result.fail(fromRepositoryError(userResult.getError()));
     }
 
     const user = userResult.getValue();
@@ -28,9 +30,7 @@ export class ChangeUserStatusUseCase {
       const result = updatedUser.deactivate();
 
       if (result.isFailure()) {
-        return Result.fail(
-          ApplicationError.conflict(result.getError().message),
-        );
+        return Result.fail(fromDomainError(result.getError()));
       }
 
       updatedUser = result.getValue();
@@ -38,9 +38,7 @@ export class ChangeUserStatusUseCase {
       const result = updatedUser.activate();
 
       if (result.isFailure()) {
-        return Result.fail(
-          ApplicationError.conflict(result.getError().message),
-        );
+        return Result.fail(fromDomainError(result.getError()));
       }
 
       updatedUser = result.getValue();
@@ -49,9 +47,7 @@ export class ChangeUserStatusUseCase {
     const updated = await this.userRepository.updateStatus(updatedUser);
 
     if (updated.isFailure()) {
-      return Result.fail(
-        ApplicationError.infrastructure(updated.getError().message),
-      );
+      return Result.fail(fromRepositoryError(updated.getError()));
     }
 
     return Result.ok(undefined);

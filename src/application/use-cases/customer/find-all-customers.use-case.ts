@@ -3,6 +3,7 @@ import { CustomerRepository } from 'src/domain/repositories/customer.repository'
 import { Result } from 'src/shared/result';
 import { FindAllCustomersOutput } from './dtos/find-all-customers.output';
 import { CustomerMapper } from 'src/application/mappers/customer.mapper';
+import { fromRepositoryError } from 'src/application/errors/error.mapper';
 
 export class FindAllCustomersUseCase {
   constructor(private readonly _customerRepository: CustomerRepository) {}
@@ -11,9 +12,7 @@ export class FindAllCustomersUseCase {
     const result = await this._customerRepository.findAll();
 
     if (result.isFailure()) {
-      return Result.fail(
-        new ApplicationError(result.getError().message, 'CONFLICT'),
-      );
+      return Result.fail(fromRepositoryError(result.getError()));
     }
 
     const customers = result.getValue();

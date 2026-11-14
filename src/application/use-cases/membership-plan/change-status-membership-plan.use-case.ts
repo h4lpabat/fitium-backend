@@ -3,6 +3,10 @@ import { ApplicationError } from 'src/application/errors/application.error';
 import { CreateMembershipPlanOutput } from './dtos/create-membership-plan.output';
 import { MembershipPlanMapper } from 'src/application/mappers/membership-plan.mapper';
 import { MembershipPlanRepository } from 'src/domain/repositories/membership-plan.repository';
+import {
+  fromDomainError,
+  fromRepositoryError,
+} from 'src/application/errors/error.mapper';
 
 export class ChangeStatusMembershipPlanUseCase {
   constructor(
@@ -15,9 +19,7 @@ export class ChangeStatusMembershipPlanUseCase {
     const result = await this._membershipPlanRepository.findById(id);
 
     if (result.isFailure()) {
-      return Result.fail(
-        new ApplicationError(result.getError().message, 'CONFLICT'),
-      );
+      return Result.fail(fromRepositoryError(result.getError()));
     }
 
     const plan = result.getValue();
@@ -28,9 +30,7 @@ export class ChangeStatusMembershipPlanUseCase {
       const result = updatedPlan.deactivate();
 
       if (result.isFailure()) {
-        return Result.fail(
-          new ApplicationError(result.getError().message, 'CONFLICT'),
-        );
+        return Result.fail(fromDomainError(result.getError()));
       }
 
       updatedPlan = result.getValue();
@@ -38,9 +38,7 @@ export class ChangeStatusMembershipPlanUseCase {
       const result = updatedPlan.activate();
 
       if (result.isFailure()) {
-        return Result.fail(
-          new ApplicationError(result.getError().message, 'CONFLICT'),
-        );
+        return Result.fail(fromDomainError(result.getError()));
       }
 
       updatedPlan = result.getValue();
@@ -50,9 +48,7 @@ export class ChangeStatusMembershipPlanUseCase {
       await this._membershipPlanRepository.update(updatedPlan);
 
     if (updateResult.isFailure()) {
-      return Result.fail(
-        new ApplicationError(updateResult.getError().message, 'CONFLICT'),
-      );
+      return Result.fail(fromRepositoryError(updateResult.getError()));
     }
 
     return Result.ok(

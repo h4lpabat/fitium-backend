@@ -5,6 +5,10 @@ import { ProductRepository } from 'src/domain/repositories/product.repository';
 import { Result } from 'src/shared/result';
 import { UpdateProductInput } from './dtos/update-product.input';
 import { CreateProductOutput } from './dtos/create-product.output';
+import {
+  fromDomainError,
+  fromRepositoryError,
+} from 'src/application/errors/error.mapper';
 
 export class UpdateProductUseCase {
   constructor(
@@ -19,9 +23,7 @@ export class UpdateProductUseCase {
     const productResult = await this.productRepository.findById(id);
 
     if (productResult.isFailure()) {
-      return Result.fail(
-        ApplicationError.infrastructure(productResult.getError().message),
-      );
+      return Result.fail(fromRepositoryError(productResult.getError()));
     }
 
     const product = productResult.getValue();
@@ -38,9 +40,7 @@ export class UpdateProductUseCase {
       );
 
       if (categoryResult.isFailure()) {
-        return Result.fail(
-          ApplicationError.infrastructure(categoryResult.getError().message),
-        );
+        return Result.fail(fromRepositoryError(categoryResult.getError()));
       }
 
       const category = categoryResult.getValue();
@@ -54,9 +54,7 @@ export class UpdateProductUseCase {
       const result = updateProduct.changeCategory(category.id);
 
       if (result.isFailure()) {
-        return Result.fail(
-          ApplicationError.validation(result.getError().message),
-        );
+        return Result.fail(fromDomainError(result.getError()));
       }
 
       updateProduct = result.getValue();
@@ -66,9 +64,7 @@ export class UpdateProductUseCase {
       const result = updateProduct.changeName(input.name);
 
       if (result.isFailure()) {
-        return Result.fail(
-          ApplicationError.validation(result.getError().message),
-        );
+        return Result.fail(fromDomainError(result.getError()));
       }
 
       updateProduct = result.getValue();
@@ -78,9 +74,7 @@ export class UpdateProductUseCase {
       const result = updateProduct.changePrice(input.price);
 
       if (result.isFailure()) {
-        return Result.fail(
-          ApplicationError.validation(result.getError().message),
-        );
+        return Result.fail(fromDomainError(result.getError()));
       }
 
       updateProduct = result.getValue();
@@ -89,9 +83,7 @@ export class UpdateProductUseCase {
     const updated = await this.productRepository.update(updateProduct);
 
     if (updated.isFailure()) {
-      return Result.fail(
-        ApplicationError.infrastructure(updated.getError().message),
-      );
+      return Result.fail(fromRepositoryError(updated.getError()));
     }
 
     return Result.ok(ProductMapper.toResponseDTO(updated.getValue()));

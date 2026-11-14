@@ -257,7 +257,7 @@ export class PrismaInventoryMovementRepository implements InventoryMovementRepos
       );
     } catch (error) {
       return Result.fail<DomainInventoryMovement, RepositoryError>(
-        RepositoryError.validation(
+        RepositoryError.unknown(
           'Los datos almacenados del producto no son válidos',
           {
             cause: error,

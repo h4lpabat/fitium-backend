@@ -1,5 +1,4 @@
 import { ApplicationError } from 'src/application/errors/application.error';
-import { fromRepositoryError } from 'src/application/errors/error.mapper';
 import { AuthErrorCode } from 'src/application/errors/error-codes';
 import { UserMapper } from 'src/application/mappers/user.mapper';
 import { UserRepository } from 'src/domain/repositories/user.repository';
@@ -9,6 +8,10 @@ import { LoginInput } from './dtos/login.input';
 import { LoginOutput } from './dtos/login.output';
 import { TokenService, TokenSubject } from 'src/domain/services/token.service';
 import { hashRefreshToken } from './refresh-token-hash';
+import {
+  fromDomainError,
+  fromRepositoryError,
+} from 'src/application/errors/error.mapper';
 
 export class LoginUseCase {
   private _dummyHash?: string;
@@ -103,9 +106,7 @@ export class LoginUseCase {
     );
 
     if (sessionResult.isFailure()) {
-      return Result.fail(
-        ApplicationError.validation(sessionResult.getError().message),
-      );
+      return Result.fail(fromDomainError(sessionResult.getError()));
     }
 
     const sessionUser = sessionResult.getValue();
