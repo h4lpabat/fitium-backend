@@ -6,10 +6,26 @@ import {
   fromRepositoryError,
 } from 'src/application/errors/error.mapper';
 
+/**
+ * Cierra la sesión del dispositivo que hace la petición.
+ *
+ * La revocación se condiciona a la `tokenVersion` del access token presentado
+ * (compare-and-swap): si entre la validación del guard y esta escritura otro
+ * dispositivo inició sesión (versión + 1), el logout del dispositivo viejo NO
+ * cierra la sesión nueva. En ese caso (y si la sesión ya estaba revocada) el
+ * logout responde éxito de forma idempotente: el dispositivo ya está fuera.
+ */
 export class LogoutUseCase {
   constructor(private readonly userRepository: UserRepository) {}
 
-  async execute(id: string): Promise<Result<void, ApplicationError>> {
+  /**
+   * @param id `sub` del access token.
+   * @param tokenVersion `tokenVersion` del access token del que hace logout.
+   */
+  async execute(
+    id: string,
+    tokenVersion: number,
+  ): Promise<Result<void, ApplicationError>> {
     const userResult = await this.userRepository.findById(id);
 
     if (userResult.isFailure()) {
@@ -22,6 +38,11 @@ export class LogoutUseCase {
       return Result.fail(ApplicationError.notFound('El usuario no existe'));
     }
 
+    // La sesión de este token ya no es la vigente: nada que cerrar.
+    if (user.tokenVersion !== tokenVersion) {
+      return Result.ok(undefined);
+    }
+
     // Validación de invariantes del dominio (límite de tokenVersion).
     const result = user.revokeTokens();
 
@@ -29,10 +50,15 @@ export class LogoutUseCase {
       return Result.fail(fromDomainError(result.getError()));
     }
 
-    // Revocación atómica en BD (tokenVersion + 1, hash y expiración a null):
-    // invalida access y refresh de todas las sesiones sin reescribir el resto
-    // de columnas del usuario.
-    const saveResult = await this.userRepository.revokeAllSessions(id);
+    // Revocación atómica en BD (tokenVersion + 1, hash y expiración a null)
+    // condicionada a la versión del token que hace logout. `false` significa
+    // que la sesión de este dispositivo ya había sido reemplazada (login en
+    // otro dispositivo) o revocada: no se toca la sesión vigente y se responde
+    // éxito igualmente.
+    const saveResult = await this.userRepository.revokeAllSessions(
+      id,
+      tokenVersion,
+    );
 
     if (saveResult.isFailure()) {
       return Result.fail(fromRepositoryError(saveResult.getError()));

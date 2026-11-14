@@ -105,4 +105,13 @@ describe('UserController (HTTP)', () => {
       },
     );
   });
+
+  describe('POST /auth/logout', () => {
+    it('pasa el sub y la tokenVersion del access token al caso de uso', async () => {
+      const response = await request(app.getHttpServer()).post('/auth/logout');
+
+      expect(response.status).toBe(201);
+      expect(logout.execute).toHaveBeenCalledWith(ACTOR_ID, 6);
+    });
+  });
 });

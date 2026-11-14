@@ -68,8 +68,15 @@ export class UserController {
   }
 
   @Post('/logout')
-  async logout(@CurrentUser('sub') id: string) {
-    return unwrap(await this._logoutUseCase.execute(id));
+  async logout(@CurrentUser() currentUser: TokenPayload) {
+    // La versión del access token condiciona la revocación: un logout que
+    // llega tarde no cierra la sesión abierta después en otro dispositivo.
+    return unwrap(
+      await this._logoutUseCase.execute(
+        currentUser.sub,
+        currentUser.tokenVersion,
+      ),
+    );
   }
 
   @Public()
