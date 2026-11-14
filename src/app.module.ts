@@ -1,0 +1,40 @@
+import { Module } from '@nestjs/common';
+import { ConfigModule } from '@nestjs/config';
+import { APP_GUARD, APP_PIPE } from '@nestjs/core';
+import { ZodValidationPipe } from 'nestjs-zod';
+import { CashRegisterModule } from './api/modules/cash-register.module';
+import { CategoryModule } from './api/modules/category.module';
+import { CustomerModule } from './api/modules/customer.module';
+import { MembershipPlanModule } from './api/modules/membership-plan.module';
+import { UserModule } from './api/modules/user.module';
+import { PrismaModule } from './prisma/prisma.module';
+import { JwtAuthGuard } from './api/guards/jwt-auth.guard';
+import { ProductModule } from './api/modules/product.module';
+import { InventoryMovementModule } from './api/modules/inventory-movement.module';
+import { SaleModule } from './api/modules/sale.module';
+
+@Module({
+  imports: [
+    ConfigModule.forRoot({
+      isGlobal: true,
+    }),
+    PrismaModule,
+    CustomerModule,
+    CategoryModule,
+    MembershipPlanModule,
+    CashRegisterModule,
+    ProductModule,
+    UserModule,
+    InventoryMovementModule,
+    SaleModule,
+  ],
+  providers: [
+    {
+      provide: APP_PIPE,
+      useClass: ZodValidationPipe,
+    },
+    { provide: APP_GUARD, useClass: JwtAuthGuard },
+  ],
+  controllers: [],
+})
+export class AppModule {}

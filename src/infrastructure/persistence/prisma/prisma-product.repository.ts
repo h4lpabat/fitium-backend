@@ -1,0 +1,232 @@
+import { Injectable } from '@nestjs/common';
+import { Product as DomainProduct } from 'src/domain/entities/product.entity';
+import {
+  RepositoryError,
+  RepositoryErrorMeta,
+  RepositoryOperation,
+} from 'src/domain/errors/repository.error';
+import { ProductRepository } from 'src/domain/repositories/product.repository';
+import { Prisma, Product as PrismaProduct } from 'src/generated/prisma/client';
+import { PrismaService } from 'src/prisma/prisma.service';
+import { Result } from 'src/shared/result';
+import { mapPrismaError } from './prisma-error.mapper';
+import { PRODUCT_ENTITY, UUID_PATTERN } from 'src/shared/constants';
+
+@Injectable()
+export class PrismaProductRepository implements ProductRepository {
+  constructor(private readonly _prismaService: PrismaService) {}
+
+  withTransaction(tx: Prisma.TransactionClient): ProductRepository {
+    return new PrismaProductRepository(tx as unknown as PrismaService);
+  }
+
+  async create(
+    product: DomainProduct,
+  ): Promise<Result<DomainProduct, RepositoryError>> {
+    let record: PrismaProduct;
+
+    try {
+      record = await this._prismaService.product.create({
+        data: {
+          name: product.name,
+          price: product.price,
+          categoryId: product.categoryId,
+          stock: product.stock,
+        },
+      });
+    } catch (error) {
+      return this.failure(error, 'Error creando el producto', {
+        entity: PRODUCT_ENTITY,
+        operation: 'create',
+      });
+    }
+
+    return this.toDomainResult(record, 'create');
+  }
+
+  async update(
+    product: DomainProduct,
+  ): Promise<Result<DomainProduct, RepositoryError>> {
+    const idResult = this.validateId(product.id, 'update');
+    if (idResult.isFailure()) {
+      return Result.fail(idResult.getError());
+    }
+
+    let record: PrismaProduct;
+
+    try {
+      record = await this._prismaService.product.update({
+        where: {
+          id: idResult.getValue(),
+        },
+        data: {
+          name: product.name,
+          price: product.price,
+          categoryId: product.categoryId,
+          stock: product.stock,
+        },
+      });
+    } catch (error) {
+      return this.failure(error, 'Error actualizando el producto', {
+        entity: PRODUCT_ENTITY,
+        field: 'id',
+        operation: 'update',
+      });
+    }
+
+    return this.toDomainResult(record, 'update');
+  }
+
+  async changeStatus(
+    product: DomainProduct,
+  ): Promise<Result<DomainProduct, RepositoryError>> {
+    const idResult = this.validateId(product.id, 'update');
+    if (idResult.isFailure()) {
+      return Result.fail(idResult.getError());
+    }
+
+    let record: PrismaProduct;
+
+    try {
+      record = await this._prismaService.product.update({
+        where: {
+          id: idResult.getValue(),
+        },
+        data: {
+          isActive: product.isActive,
+        },
+      });
+    } catch (error) {
+      return this.failure(error, 'Error cambiando el estado del producto', {
+        entity: PRODUCT_ENTITY,
+        field: 'isActive',
+        operation: 'update',
+      });
+    }
+
+    return this.toDomainResult(record, 'update');
+  }
+
+  async findAll(): Promise<Result<DomainProduct[], RepositoryError>> {
+    let records: PrismaProduct[];
+
+    try {
+      records = await this._prismaService.product.findMany();
+    } catch (error) {
+      return this.failure(error, 'Error obteniendo los productos', {
+        entity: PRODUCT_ENTITY,
+        operation: 'read',
+      });
+    }
+
+    const products: DomainProduct[] = [];
+
+    for (const record of records) {
+      const mapped = this.toDomainResult(record, 'read');
+
+      if (mapped.isFailure()) {
+        return Result.fail(mapped.getError());
+      }
+
+      products.push(mapped.getValue());
+    }
+
+    return Result.ok(products);
+  }
+
+  async findById(
+    id: string,
+  ): Promise<Result<DomainProduct | null, RepositoryError>> {
+    const idResult = this.validateId(id, 'read');
+    if (idResult.isFailure()) {
+      return Result.fail(idResult.getError());
+    }
+
+    let record: PrismaProduct | null;
+
+    try {
+      record = await this._prismaService.product.findUnique({
+        where: {
+          id: idResult.getValue(),
+        },
+      });
+    } catch (error) {
+      return this.failure(error, 'Error obteniendo el producto', {
+        entity: PRODUCT_ENTITY,
+        field: 'id',
+        operation: 'read',
+      });
+    }
+
+    if (!record) {
+      return Result.ok(null);
+    }
+
+    return this.toDomainResult(record, 'read');
+  }
+
+  private validateId(
+    id: unknown,
+    operation: RepositoryOperation,
+  ): Result<string, RepositoryError> {
+    if (typeof id !== 'string' || id.trim().length === 0) {
+      return Result.fail(
+        RepositoryError.validation('El ID del producto es obligatorio', {
+          meta: { entity: PRODUCT_ENTITY, field: 'id', operation },
+        }),
+      );
+    }
+
+    const normalized = id.trim().toLowerCase();
+
+    if (!UUID_PATTERN.test(normalized)) {
+      return Result.fail(
+        RepositoryError.validation('El ID del producto no es un UUID válido', {
+          meta: { entity: PRODUCT_ENTITY, field: 'id', operation },
+        }),
+      );
+    }
+
+    return Result.ok<string, RepositoryError>(normalized);
+  }
+
+  private toDomainResult(
+    record: PrismaProduct,
+    operation: RepositoryOperation,
+  ): Result<DomainProduct, RepositoryError> {
+    try {
+      return Result.ok(this.toDomain(record));
+    } catch (error) {
+      return Result.fail(
+        RepositoryError.validation(
+          'Los datos almacenados del producto no son válidos',
+          {
+            cause: error,
+            meta: { entity: PRODUCT_ENTITY, operation },
+          },
+        ),
+      );
+    }
+  }
+
+  private failure<T>(
+    error: unknown,
+    fallback: string,
+    meta: RepositoryErrorMeta,
+  ): Result<T, RepositoryError> {
+    return Result.fail(mapPrismaError(error, fallback, meta));
+  }
+
+  private toDomain(product: PrismaProduct): DomainProduct {
+    return DomainProduct.fromPersistence({
+      id: product.id,
+      categoryId: product.categoryId,
+      name: product.name,
+      price: Number(product.price),
+      stock: Number(product.stock),
+      isActive: product.isActive,
+      createdAt: product.createdAt,
+      updatedAt: product.updatedAt,
+    });
+  }
+}

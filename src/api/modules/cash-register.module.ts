@@ -1,0 +1,52 @@
+import { Module } from '@nestjs/common';
+import { OpenCashRegisterUseCase } from 'src/application/use-cases/cash-register/open-cash-register.use-case';
+import { FindAllCashRegisterUseCase } from 'src/application/use-cases/cash-register/find-all-cash-register.use-case';
+import { FindOpenCashRegisterUseCase } from 'src/application/use-cases/cash-register/find-open-cash-register.use-case';
+import { PrismaCashRegisterRepository } from 'src/infrastructure/persistence/prisma/prisma-cash-register.repository';
+import { PrismaModule } from 'src/prisma/prisma.module';
+import { CashRegisterController } from '../controllers/cash-register.controller';
+import { CloseCashRegisterUseCase } from 'src/application/use-cases/cash-register/close-cash-register.use-case';
+import { FindByIdCashRegisterUseCase } from 'src/application/use-cases/cash-register/find-by-id-cash-register.use-case';
+
+@Module({
+  imports: [PrismaModule],
+  providers: [
+    {
+      provide: PrismaCashRegisterRepository,
+      useClass: PrismaCashRegisterRepository,
+    },
+    {
+      provide: OpenCashRegisterUseCase,
+      useFactory: (cashRegisterRepository: PrismaCashRegisterRepository) =>
+        new OpenCashRegisterUseCase(cashRegisterRepository),
+      inject: [PrismaCashRegisterRepository],
+    },
+    {
+      provide: CloseCashRegisterUseCase,
+      useFactory: (cashRegisterRepository: PrismaCashRegisterRepository) =>
+        new CloseCashRegisterUseCase(cashRegisterRepository),
+      inject: [PrismaCashRegisterRepository],
+    },
+    {
+      provide: FindAllCashRegisterUseCase,
+      useFactory: (cashRegisterRepository: PrismaCashRegisterRepository) =>
+        new FindAllCashRegisterUseCase(cashRegisterRepository),
+      inject: [PrismaCashRegisterRepository],
+    },
+    {
+      provide: FindByIdCashRegisterUseCase,
+      useFactory: (cashRegisterRepository: PrismaCashRegisterRepository) =>
+        new FindByIdCashRegisterUseCase(cashRegisterRepository),
+      inject: [PrismaCashRegisterRepository],
+    },
+    {
+      provide: FindOpenCashRegisterUseCase,
+      useFactory: (cashRegisterRepository: PrismaCashRegisterRepository) =>
+        new FindOpenCashRegisterUseCase(cashRegisterRepository),
+      inject: [PrismaCashRegisterRepository],
+    },
+  ],
+  controllers: [CashRegisterController],
+  exports: [],
+})
+export class CashRegisterModule {}

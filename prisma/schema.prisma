@@ -1,0 +1,275 @@
+// This is your Prisma schema file,
+// learn more about it in the docs: https://pris.ly/d/prisma-schema
+
+// Get a free hosted Postgres database in seconds: `npx create-db`
+
+generator client {
+  provider     = "prisma-client"
+  output       = "../src/generated/prisma"
+  moduleFormat = "cjs"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+// ============================================
+// ENUMS
+// ============================================
+
+enum MembershipStatus {
+  ACTIVE
+  EXPIRED
+  CANCELLED
+
+  @@map("membership_status")
+}
+
+enum CashRegisterStatus {
+  OPEN
+  CLOSED
+
+  @@map("cash_register_status")
+}
+
+enum PaymentType {
+  CASH
+  INSTALLMENTS
+
+  @@map("payment_type")
+}
+
+enum SaleStatus {
+  PAID
+  PENDING
+  CANCELLED
+
+  @@map("sale_status")
+}
+
+enum PaymentMethod {
+  CASH
+  CARD
+  TRANSFER
+
+  @@map("payment_method")
+}
+
+enum InventoryMovementType {
+  IN
+  SALE
+  ADJUSTMENT
+  CANCELLATION
+
+  @@map("inventory_movement_type")
+}
+
+// ============================================
+// MODELS
+// ============================================
+
+model User {
+  id                    String    @id @default(uuid()) @db.Uuid
+  name                  String    @db.VarChar(100)
+  email                 String    @unique @db.VarChar(150)
+  passwordHash          String    @map("password_hash") @db.VarChar(255)
+  isActive              Boolean   @default(true) @map("is_active")
+  hashedRefreshToken    String?   @map("hashed_refresh_token") @db.VarChar(255)
+  refreshTokenExpiresAt DateTime? @map("refresh_token_expires_at")
+  tokenVersion          Int       @default(0) @map("token_version")
+  createdAt             DateTime  @default(now()) @map("created_at")
+  updatedAt             DateTime  @updatedAt @map("updated_at")
+
+  // Only administrators: no roles, all users are admins
+  openedCashRegisters CashRegister[]      @relation("CashRegisterOpenedBy")
+  closedCashRegisters CashRegister[]      @relation("CashRegisterClosedBy")
+  sales               Sale[]
+  cancelledSales      Sale[]              @relation("SaleCancelledBy")
+  payments            Payment[]
+  inventoryMovements  InventoryMovement[]
+
+  @@map("users")
+}
+
+model Customer {
+  id        String   @id @default(uuid()) @db.Uuid
+  firstName String   @map("first_name") @db.VarChar(100)
+  lastName  String   @map("last_name") @db.VarChar(100)
+  phone     String?  @db.VarChar(20)
+  email     String?  @db.VarChar(150)
+  isActive  Boolean  @default(true) @map("is_active")
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  memberships Membership[]
+  sales       Sale[]
+
+  @@map("customers")
+}
+
+model Category {
+  id        String   @id @default(uuid()) @db.Uuid
+  name      String   @unique @db.VarChar(80)
+  isActive  Boolean  @default(true) @map("is_active")
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  products Product[]
+
+  @@map("categories")
+}
+
+model Product {
+  id         String   @id @default(uuid()) @db.Uuid
+  categoryId String   @map("category_id") @db.Uuid
+  name       String   @db.VarChar(120)
+  price      Int
+  stock      Int      @default(0)
+  isActive   Boolean  @default(true) @map("is_active")
+  createdAt  DateTime @default(now()) @map("created_at")
+  updatedAt  DateTime @updatedAt @map("updated_at")
+
+  category           Category            @relation(fields: [categoryId], references: [id])
+  saleDetails        SaleDetail[]
+  inventoryMovements InventoryMovement[]
+
+  @@map("products")
+}
+
+model MembershipPlan {
+  id             String   @id @default(uuid()) @db.Uuid
+  name           String   @db.VarChar(80) // e.g., Week, 2 Weeks, Monthly, Quarterly
+  durationDays   Int?     @map("duration_days") // For plans by days or weeks (7, 14...)
+  durationMonths Int?     @map("duration_months") // For plans by months (1, 3...)
+  price          Int
+  isActive       Boolean  @default(true) @map("is_active")
+  createdAt      DateTime @default(now()) @map("created_at")
+  updatedAt      DateTime @updatedAt @map("updated_at")
+
+  // Use duration_days OR duration_months. Monthly 10/13 -> 11/13 is calculated with duration_months
+  memberships Membership[]
+  saleDetails SaleDetail[]
+
+  @@map("membership_plans")
+}
+
+model Membership {
+  id         String           @id @default(uuid()) @db.Uuid
+  customerId String           @map("customer_id") @db.Uuid
+  planId     String           @map("plan_id") @db.Uuid
+  saleId     String           @map("sale_id") @db.Uuid
+  startDate  DateTime         @map("start_date") @db.Date
+  endDate    DateTime         @map("end_date") @db.Date // e.g., start 2026-10-13, end 2026-11-13
+  status     MembershipStatus @default(ACTIVE)
+  createdAt  DateTime         @default(now()) @map("created_at")
+  updatedAt  DateTime         @updatedAt @map("updated_at")
+
+  customer Customer       @relation(fields: [customerId], references: [id])
+  plan     MembershipPlan @relation(fields: [planId], references: [id])
+  sale     Sale           @relation(fields: [saleId], references: [id])
+
+  @@map("memberships")
+}
+
+model CashRegister {
+  id             String             @id @default(uuid()) @db.Uuid
+  openedById     String             @map("opened_by_id") @db.Uuid
+  closedById     String?            @map("closed_by_id") @db.Uuid
+  openedAt       DateTime           @default(now()) @map("opened_at")
+  closedAt       DateTime?          @map("closed_at")
+  initialAmount  Int                @map("initial_amount")
+  expectedAmount Int?               @map("expected_amount")
+  countedAmount  Int?               @map("counted_amount")
+  status         CashRegisterStatus @default(OPEN)
+  createdAt      DateTime           @default(now()) @map("created_at")
+  updatedAt      DateTime           @updatedAt @map("updated_at")
+
+  openedBy User      @relation("CashRegisterOpenedBy", fields: [openedById], references: [id])
+  closedBy User?     @relation("CashRegisterClosedBy", fields: [closedById], references: [id])
+  sales    Sale[]
+  payments Payment[]
+
+  @@map("cash_registers")
+}
+
+model Sale {
+  id                 String      @id @default(uuid()) @db.Uuid
+  cashRegisterId     String      @map("cash_register_id") @db.Uuid
+  userId             String      @map("user_id") @db.Uuid
+  customerId         String?     @map("customer_id") @db.Uuid
+  paymentType        PaymentType @map("payment_type")
+  total              Int
+  pendingBalance     Int         @default(0) @map("pending_balance")
+  status             SaleStatus  @default(PAID)
+  createdAt          DateTime    @default(now()) @map("created_at")
+  updatedAt          DateTime    @updatedAt @map("updated_at")
+  cancelledAt        DateTime?   @map("cancelled_at")
+  cancelledById      String?     @map("cancelled_by_id") @db.Uuid
+  cancellationReason String?     @map("cancellation_reason") @db.VarChar(255)
+
+  cashRegister       CashRegister        @relation(fields: [cashRegisterId], references: [id])
+  user               User                @relation(fields: [userId], references: [id])
+  customer           Customer?           @relation(fields: [customerId], references: [id])
+  cancelledBy        User?               @relation("SaleCancelledBy", fields: [cancelledById], references: [id])
+  details            SaleDetail[]
+  payments           Payment[]
+  memberships        Membership[]
+  inventoryMovements InventoryMovement[]
+
+  @@map("sales")
+}
+
+model SaleDetail {
+  id          String   @id @default(uuid()) @db.Uuid
+  saleId      String   @map("sale_id") @db.Uuid
+  productId   String?  @map("product_id") @db.Uuid
+  planId      String?  @map("plan_id") @db.Uuid
+  description String   @db.VarChar(150) // Snapshot of the name at the time of sale
+  quantity    Int      @default(1)
+  unitPrice   Int      @map("unit_price")
+  subtotal    Int
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  // Each line is a product OR a plan (one of the two must be NULL)
+  sale    Sale            @relation(fields: [saleId], references: [id])
+  product Product?        @relation(fields: [productId], references: [id])
+  plan    MembershipPlan? @relation(fields: [planId], references: [id])
+
+  @@map("sale_details")
+}
+
+model Payment {
+  id             String        @id @default(uuid()) @db.Uuid
+  saleId         String        @map("sale_id") @db.Uuid
+  cashRegisterId String        @map("cash_register_id") @db.Uuid // Cash register open at the time of payment (installments can occur another day)
+  userId         String        @map("user_id") @db.Uuid
+  amount         Int
+  method         PaymentMethod
+  createdAt      DateTime      @default(now()) @map("created_at")
+  updatedAt      DateTime      @updatedAt @map("updated_at")
+
+  // Cash = 1 payment for the total. Installments = multiple payments until settled
+  sale         Sale         @relation(fields: [saleId], references: [id])
+  cashRegister CashRegister @relation(fields: [cashRegisterId], references: [id])
+  user         User         @relation(fields: [userId], references: [id])
+
+  @@map("payments")
+}
+
+model InventoryMovement {
+  id        String                @id @default(uuid()) @db.Uuid
+  productId String                @map("product_id") @db.Uuid
+  userId    String                @map("user_id") @db.Uuid
+  saleId    String?               @map("sale_id") @db.Uuid
+  type      InventoryMovementType
+  quantity  Int // Positive adds, negative subtracts
+  createdAt DateTime              @default(now()) @map("created_at")
+  updatedAt DateTime              @updatedAt @map("updated_at")
+
+  product Product @relation(fields: [productId], references: [id])
+  user    User    @relation(fields: [userId], references: [id])
+  sale    Sale?   @relation(fields: [saleId], references: [id])
+
+  @@map("inventory_movements")
+}
