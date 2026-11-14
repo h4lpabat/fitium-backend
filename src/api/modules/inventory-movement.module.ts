@@ -3,7 +3,7 @@ import { CreateInInventoryMovementUseCase } from 'src/application/use-cases/inve
 import { UnitOfWork } from 'src/application/shared/unit-of-work';
 import { PrismaModule } from 'src/prisma/prisma.module';
 import { InventoryMovementController } from '../controllers/inventory-movement.controller';
-import { CreateAdjustmentInventoryMovementUseCase } from 'src/application/use-cases/inventory-movement/create-adjustment-inventory-movement.use-case copy';
+import { CreateAdjustmentInventoryMovementUseCase } from 'src/application/use-cases/inventory-movement/create-adjustment-inventory-movement.use-case';
 import { FindAllInventoryMovementsUseCase } from 'src/application/use-cases/inventory-movement/find-all-inventory-movements.use-case';
 
 @Module({

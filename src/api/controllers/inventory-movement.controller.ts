@@ -8,7 +8,7 @@ import {
   CreateInventoryMovementSchema,
 } from '../dtos/inventory-movement/create-inventory-movement.request';
 import { CurrentUser } from '../decorators/current-user.decorator';
-import { CreateAdjustmentInventoryMovementUseCase } from 'src/application/use-cases/inventory-movement/create-adjustment-inventory-movement.use-case copy';
+import { CreateAdjustmentInventoryMovementUseCase } from 'src/application/use-cases/inventory-movement/create-adjustment-inventory-movement.use-case';
 import { FindAllInventoryMovementsUseCase } from 'src/application/use-cases/inventory-movement/find-all-inventory-movements.use-case';
 import {
   FindAllInventoryMovementsQueryDto,
