@@ -1,8 +1,4 @@
 import { ApplicationError } from 'src/application/errors/application.error';
-import {
-  fromDomainError,
-  fromRepositoryError,
-} from 'src/application/errors/error.mapper';
 import { InventoryErrorCode } from 'src/application/errors/inventory-error-codes';
 import { ProductMapper } from 'src/application/mappers/product.mapper';
 import { UnitOfWork } from 'src/application/shared/unit-of-work';
@@ -15,6 +11,10 @@ import { CategoryRepository } from 'src/domain/repositories/category.repository'
 import { Result } from 'src/shared/result';
 import { CreateProductInput } from './dtos/create-product.input';
 import { CreateProductOutput } from './dtos/create-product.output';
+import {
+  fromDomainError,
+  fromRepositoryError,
+} from 'src/application/errors/error.mapper';
 
 /**
  * Alta de producto. Si se indica un stock inicial > 0, el producto se crea
@@ -39,9 +39,7 @@ export class CreateProductUseCase {
     });
 
     if (productResult.isFailure()) {
-      return Result.fail(
-        ApplicationError.validation(productResult.getError().message),
-      );
+      return Result.fail(fromDomainError(productResult.getError()));
     }
 
     const product = productResult.getValue();
@@ -53,9 +51,7 @@ export class CreateProductUseCase {
     );
 
     if (categoryResult.isFailure()) {
-      return Result.fail(
-        ApplicationError.infrastructure(categoryResult.getError().message),
-      );
+      return Result.fail(fromRepositoryError(categoryResult.getError()));
     }
 
     if (categoryResult.getValue() === null) {

@@ -353,8 +353,8 @@ export class PrismaCashRegisterRepository implements CashRegisterRepository {
       );
     } catch (error) {
       return Result.fail<DomainCashRegister, RepositoryError>(
-        RepositoryError.validation(
-          'Los datos almacenados del producto no son válidos',
+        RepositoryError.unknown(
+          'Los datos almacenados de la caja no son válidos',
           {
             cause: error,
             meta: { entity: CASH_REGISTER_ENTITY, operation },

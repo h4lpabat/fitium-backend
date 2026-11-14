@@ -1,7 +1,10 @@
 import { ApplicationError } from 'src/application/errors/application.error';
-import { fromRepositoryError } from 'src/application/errors/error.mapper';
 import { UserRepository } from 'src/domain/repositories/user.repository';
 import { Result } from 'src/shared/result';
+import {
+  fromDomainError,
+  fromRepositoryError,
+} from 'src/application/errors/error.mapper';
 
 export class LogoutUseCase {
   constructor(private readonly userRepository: UserRepository) {}
@@ -10,9 +13,7 @@ export class LogoutUseCase {
     const userResult = await this.userRepository.findById(id);
 
     if (userResult.isFailure()) {
-      return Result.fail(
-        ApplicationError.infrastructure(userResult.getError().message),
-      );
+      return Result.fail(fromRepositoryError(userResult.getError()));
     }
 
     const user = userResult.getValue();
@@ -25,9 +26,7 @@ export class LogoutUseCase {
     const result = user.revokeTokens();
 
     if (result.isFailure()) {
-      return Result.fail(
-        ApplicationError.validation(result.getError().message),
-      );
+      return Result.fail(fromDomainError(result.getError()));
     }
 
     // Revocación atómica en BD (tokenVersion + 1, hash y expiración a null):

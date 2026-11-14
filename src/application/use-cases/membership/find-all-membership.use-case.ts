@@ -3,6 +3,7 @@ import { ApplicationError } from 'src/application/errors/application.error';
 import { MembershipRepository } from 'src/domain/repositories/membership.repository';
 import { CreateMembershipOutput } from './dtos/create-membership.output';
 import { MembershipMapper } from 'src/application/mappers/membership.mapper';
+import { fromRepositoryError } from 'src/application/errors/error.mapper';
 
 export class FindAllMembershipUseCase {
   constructor(private _membershipRepository: MembershipRepository) {}
@@ -11,9 +12,7 @@ export class FindAllMembershipUseCase {
     const result = await this._membershipRepository.findAll();
 
     if (result.isFailure()) {
-      return Result.fail(
-        new ApplicationError(result.getError().message, 'CONFLICT'),
-      );
+      return Result.fail(fromRepositoryError(result.getError()));
     }
 
     const memberships = result.getValue();

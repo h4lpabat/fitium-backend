@@ -1,12 +1,4 @@
-import {
-  BadRequestException,
-  Body,
-  Controller,
-  Get,
-  Param,
-  Patch,
-  Post,
-} from '@nestjs/common';
+import { Body, Controller, Get, Param, Patch, Post } from '@nestjs/common';
 import { CreateCustomerUseCase } from 'src/application/use-cases/customer/create-customer.use-case';
 import { FindAllCustomersUseCase } from 'src/application/use-cases/customer/find-all-customers.use-case';
 import {
@@ -18,6 +10,7 @@ import { UpdateCustomerUseCase } from 'src/application/use-cases/customer/update
 import { UpdateCustomerRequestDto } from '../dtos/update-customer.request';
 import { ChangeStatusCustomerUseCase } from 'src/application/use-cases/customer/change-status-customer.use-case';
 import { ZodValidationPipe } from 'nestjs-zod';
+import { unwrap } from '../shared/unwrap';
 
 @Controller('customers')
 export class CustomerController {
@@ -34,42 +27,17 @@ export class CustomerController {
     @Body(new ZodValidationPipe(CreateCustomerSchema))
     request: CreateCustomerRequestDto,
   ) {
-    const customer = await this.createCustomerUseCase.execute(request);
-
-    if (customer.isFailure()) {
-      throw new BadRequestException(
-        customer.getError()?.message ?? 'No se pudo crear el cliente',
-      );
-    }
-
-    return customer.getValue();
+    return unwrap(await this.createCustomerUseCase.execute(request));
   }
 
   @Get(':id')
   async findById(@Param('id') id: string) {
-    const customer = await this.findByIdCustomerUseCase.execute(id);
-
-    if (customer.isFailure()) {
-      throw new BadRequestException(
-        customer.getError()?.message ?? 'No se pudo encontrar el cliente',
-      );
-    }
-
-    return customer.getValue();
+    return unwrap(await this.findByIdCustomerUseCase.execute(id));
   }
 
   @Patch('change-status/:id')
   async changeStatus(@Param('id') id: string) {
-    const customer = await this.changeStatusCustomerUseCase.execute(id);
-
-    if (customer.isFailure()) {
-      throw new BadRequestException(
-        customer.getError()?.message ??
-          'No se pudo cambiar el estado del.message',
-      );
-    }
-
-    return customer.getValue();
+    return unwrap(await this.changeStatusCustomerUseCase.execute(id));
   }
 
   @Patch(':id')
@@ -77,27 +45,11 @@ export class CustomerController {
     @Param('id') id: string,
     @Body() request: UpdateCustomerRequestDto,
   ) {
-    const customer = await this.updateCustomerUseCase.execute(id, request);
-
-    if (customer.isFailure()) {
-      throw new BadRequestException(
-        customer.getError()?.message ?? 'No se pudo actualizar el cliente',
-      );
-    }
-
-    return customer.getValue();
+    return unwrap(await this.updateCustomerUseCase.execute(id, request));
   }
 
   @Get()
   async findAll() {
-    const customers = await this.findAllCustomerUseCase.execute();
-
-    if (customers.isFailure()) {
-      throw new BadRequestException(
-        customers.getError()?.message ?? 'No se pudo obtener los clientes',
-      );
-    }
-
-    return customers.getValue();
+    return unwrap(await this.findAllCustomerUseCase.execute());
   }
 }

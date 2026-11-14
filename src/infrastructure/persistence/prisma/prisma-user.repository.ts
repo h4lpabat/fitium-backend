@@ -326,7 +326,7 @@ export class PrismaUserRepository implements UserRepository {
       return Result.ok<DomainUser, RepositoryError>(this.toDomain(record));
     } catch (error) {
       return Result.fail<DomainUser, RepositoryError>(
-        RepositoryError.validation(
+        RepositoryError.unknown(
           'Los datos almacenados del usuario no son válidos',
           {
             cause: error,

@@ -5,6 +5,10 @@ import { ApplicationError } from 'src/application/errors/application.error';
 import { Customer } from 'src/domain/entities/customer.entity';
 import { CustomerMapper } from 'src/application/mappers/customer.mapper';
 import { CustomerRepository } from 'src/domain/repositories/customer.repository';
+import {
+  fromDomainError,
+  fromRepositoryError,
+} from 'src/application/errors/error.mapper';
 
 export class CreateCustomerUseCase {
   constructor(private readonly _customerRepository: CustomerRepository) {}
@@ -20,12 +24,7 @@ export class CreateCustomerUseCase {
     });
 
     if (customerDomain.isFailure()) {
-      return Result.fail(
-        new ApplicationError(
-          customerDomain.getError().message,
-          'INFRASTRUCTURE',
-        ),
-      );
+      return Result.fail(fromDomainError(customerDomain.getError()));
     }
 
     const customer = customerDomain.getValue();
@@ -36,12 +35,7 @@ export class CreateCustomerUseCase {
       );
 
       if (existingUser.isFailure()) {
-        return Result.fail(
-          new ApplicationError(
-            customerDomain.getError().message,
-            'INFRASTRUCTURE',
-          ),
-        );
+        return Result.fail(fromRepositoryError(existingUser.getError()));
       }
 
       if (existingUser.getValue() !== null) {
@@ -57,12 +51,7 @@ export class CreateCustomerUseCase {
       );
 
       if (existingUser.isFailure()) {
-        return Result.fail(
-          new ApplicationError(
-            customerDomain.getError().message,
-            'INFRASTRUCTURE',
-          ),
-        );
+        return Result.fail(fromRepositoryError(existingUser.getError()));
       }
 
       if (existingUser.getValue() !== null) {
@@ -75,10 +64,7 @@ export class CreateCustomerUseCase {
     const createdCustomer = await this._customerRepository.create(customer);
 
     if (createdCustomer.isFailure()) {
-      throw new ApplicationError(
-        createdCustomer.getError().message,
-        'CONFLICT',
-      );
+      return Result.fail(fromRepositoryError(createdCustomer.getError()));
     }
 
     return Result.ok(CustomerMapper.toResponseDTO(createdCustomer.getValue()));

@@ -4,6 +4,10 @@ import { CreateCustomerOutput } from './dtos/create-customer.output';
 import { ApplicationError } from 'src/application/errors/application.error';
 import { UpdateCustomerInput } from './dtos/update-customer.input';
 import { CustomerMapper } from 'src/application/mappers/customer.mapper';
+import {
+  fromDomainError,
+  fromRepositoryError,
+} from 'src/application/errors/error.mapper';
 
 export class UpdateCustomerUseCase {
   constructor(private readonly _customerRepository: CustomerRepository) {}
@@ -15,9 +19,7 @@ export class UpdateCustomerUseCase {
     const result = await this._customerRepository.findById(customerId);
 
     if (result.isFailure()) {
-      return Result.fail(
-        new ApplicationError(result.getError().message, 'CONFLICT'),
-      );
+      return Result.fail(fromRepositoryError(result.getError()));
     }
 
     const customer = result.getValue();
@@ -27,9 +29,7 @@ export class UpdateCustomerUseCase {
     if (input.firstName) {
       const result = updatedCustomer.changeFirstName(input.firstName);
       if (result.isFailure()) {
-        return Result.fail(
-          new ApplicationError(result.getError().message, 'CONFLICT'),
-        );
+        return Result.fail(fromDomainError(result.getError()));
       }
       updatedCustomer = result.getValue();
     }
@@ -37,9 +37,7 @@ export class UpdateCustomerUseCase {
     if (input.lastName) {
       const result = updatedCustomer.changeLastName(input.lastName);
       if (result.isFailure()) {
-        return Result.fail(
-          new ApplicationError(result.getError().message, 'CONFLICT'),
-        );
+        return Result.fail(fromDomainError(result.getError()));
       }
       updatedCustomer = result.getValue();
     }
@@ -47,9 +45,7 @@ export class UpdateCustomerUseCase {
     if (input.email) {
       const result = updatedCustomer.changeEmail(input.email);
       if (result.isFailure()) {
-        return Result.fail(
-          new ApplicationError(result.getError().message, 'CONFLICT'),
-        );
+        return Result.fail(fromDomainError(result.getError()));
       }
       updatedCustomer = result.getValue();
     }
@@ -57,9 +53,7 @@ export class UpdateCustomerUseCase {
     if (input.phone) {
       const result = updatedCustomer.changePhone(input.phone);
       if (result.isFailure()) {
-        return Result.fail(
-          new ApplicationError(result.getError().message, 'CONFLICT'),
-        );
+        return Result.fail(fromDomainError(result.getError()));
       }
       updatedCustomer = result.getValue();
     }
@@ -68,9 +62,7 @@ export class UpdateCustomerUseCase {
       await this._customerRepository.update(updatedCustomer);
 
     if (savedCustomer.isFailure()) {
-      return Result.fail(
-        new ApplicationError(savedCustomer.getError().message, 'CONFLICT'),
-      );
+      return Result.fail(fromRepositoryError(savedCustomer.getError()));
     }
 
     return Result.ok(CustomerMapper.toResponseDTO(savedCustomer.getValue()));
