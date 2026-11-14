@@ -186,39 +186,6 @@ export class PrismaCashRegisterRepository implements CashRegisterRepository {
     return this.toDomainResult(record, 'update');
   }
 
-  async close(
-    cashRegister: DomainCashRegister,
-  ): Promise<Result<DomainCashRegister, RepositoryError>> {
-    try {
-      const id = cashRegister.id;
-
-      if (!id) {
-        return Result.fail(new RepositoryError('La caja no está persistida'));
-      }
-
-      const cash = await this._prismaService.cashRegister.update({
-        where: {
-          id,
-          status: CashRegisterStatus.OPEN,
-        },
-        data: {
-          closedById: cashRegister.closedById,
-          closedAt: new Date(),
-          expectedAmount: cashRegister.expectedAmount,
-          countedAmount: cashRegister.countedAmount,
-          status: CashRegisterStatus.CLOSED,
-        },
-      });
-
-      return Result.ok(this.toDomain(cash));
-    } catch (error) {
-      console.error(error);
-      return Result.fail(
-        new RepositoryError('Error. Ocurrio un problema cerrando caja'),
-      );
-    }
-  }
-
   async lockOpenForSale(
     cashRegisterId: string,
   ): Promise<Result<boolean, RepositoryError>> {

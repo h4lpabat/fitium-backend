@@ -184,14 +184,12 @@ export async function registerSale(
       }
       const sale = saleResult.getValue();
 
-      const payments: SalePaymentDraft[] = resolved.payments.map(
-        (payment) => ({
-          cashRegisterId: sale.cashRegisterId,
-          userId: user.id,
-          amount: payment.amount,
-          method: payment.method,
-        }),
-      );
+      const payments: SalePaymentDraft[] = resolved.payments.map((payment) => ({
+        cashRegisterId: sale.cashRegisterId,
+        userId: user.id,
+        amount: payment.amount,
+        method: payment.method,
+      }));
 
       // --- Escrituras ------------------------------------------------------
       // Stock primero, en orden de productId (orden de bloqueo estable).
@@ -260,7 +258,9 @@ export async function registerSale(
  */
 function normalizeItems(items: CreateSaleItemInput[]): CreateSaleItemInput[] {
   if (!Array.isArray(items) || items.length === 0) {
-    throw ApplicationError.validation('La venta debe tener al menos un producto');
+    throw ApplicationError.validation(
+      'La venta debe tener al menos un producto',
+    );
   }
 
   const normalized = items.map((item) => ({

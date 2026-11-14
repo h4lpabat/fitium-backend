@@ -36,31 +36,6 @@ export class PrismaSaleRepository implements SaleRepository {
     return new PrismaSaleRepository(tx as unknown as PrismaService);
   }
 
-  async create(sale: DomainSale): Promise<Result<DomainSale, RepositoryError>> {
-    let record: PrismaSale;
-
-    try {
-      record = await this.prismaService.sale.create({
-        data: {
-          cashRegisterId: sale.cashRegisterId,
-          userId: sale.userId,
-          customerId: sale.customerId,
-          paymentType: sale.paymentType,
-          total: sale.total,
-          pendingBalance: sale.pendingBalance,
-          status: sale.status,
-        },
-      });
-    } catch (error) {
-      return this.failure<DomainSale>(error, 'Error creando la venta', {
-        entity: SALE_ENTITY,
-        operation: 'create',
-      });
-    }
-
-    return this.toDomainResult(record, 'create');
-  }
-
   async register(
     sale: DomainSale,
     details: SaleDetailDraft[],

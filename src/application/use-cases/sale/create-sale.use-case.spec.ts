@@ -64,8 +64,20 @@ function makeDb(): Db {
   return {
     cashOpen: true,
     products: {
-      [P1]: { id: P1, name: 'Proteina', price: 100_000, stock: 10, isActive: true },
-      [P2]: { id: P2, name: 'Creatina', price: 50_000, stock: 5, isActive: true },
+      [P1]: {
+        id: P1,
+        name: 'Proteina',
+        price: 100_000,
+        stock: 10,
+        isActive: true,
+      },
+      [P2]: {
+        id: P2,
+        name: 'Creatina',
+        price: 50_000,
+        stock: 5,
+        isActive: true,
+      },
     },
     sales: [],
     movements: [],
@@ -227,14 +239,31 @@ describe('CreateCashSaleUseCase', () => {
       { amount: 250_000, method: PaymentMethodEnum.CASH },
     ]);
     expect(out.items).toEqual([
-      { productId: P1, description: 'Proteina', quantity: 2, unitPrice: 100_000, subtotal: 200_000 },
-      { productId: P2, description: 'Creatina', quantity: 1, unitPrice: 50_000, subtotal: 50_000 },
+      {
+        productId: P1,
+        description: 'Proteina',
+        quantity: 2,
+        unitPrice: 100_000,
+        subtotal: 200_000,
+      },
+      {
+        productId: P2,
+        description: 'Creatina',
+        quantity: 1,
+        unitPrice: 50_000,
+        subtotal: 50_000,
+      },
     ]);
 
     const [stored] = holder.db.sales;
     expect(stored.sale.total).toBe(250_000);
     expect(stored.payments).toEqual([
-      { cashRegisterId: CASH_ID, userId: USER_ID, amount: 250_000, method: PaymentMethodEnum.CASH },
+      {
+        cashRegisterId: CASH_ID,
+        userId: USER_ID,
+        amount: 250_000,
+        method: PaymentMethodEnum.CASH,
+      },
     ]);
     expect(holder.db.products[P1].stock).toBe(8);
     expect(holder.db.products[P2].stock).toBe(4);
@@ -310,7 +339,9 @@ describe('CreateCashSaleUseCase', () => {
 
     const result = await cash.execute(USER_ID, {
       cashRegisterId: CASH_ID,
-      items: [{ productId: '99999999-9999-4999-8999-999999999999', quantity: 1 }],
+      items: [
+        { productId: '99999999-9999-4999-8999-999999999999', quantity: 1 },
+      ],
       paymentMethod: 'CASH',
     });
 
@@ -430,7 +461,12 @@ describe('CreateInstallmentsSaleUseCase', () => {
     expect(out.status).toBe(SaleStatusEnum.PENDING);
     expect(out.paymentType).toBe(PaymentTypeEnum.INSTALLMENTS);
     expect(holder.db.sales[0].payments).toEqual([
-      { cashRegisterId: CASH_ID, userId: USER_ID, amount: 30_000, method: PaymentMethodEnum.TRANSFER },
+      {
+        cashRegisterId: CASH_ID,
+        userId: USER_ID,
+        amount: 30_000,
+        method: PaymentMethodEnum.TRANSFER,
+      },
     ]);
     expect(holder.db.movements).toHaveLength(1);
   });
@@ -515,7 +551,9 @@ describe('Esquemas de venta (zod)', () => {
 
   it('rechaza lista vacía, cantidades 0, > 10.000 o no enteras', () => {
     const base = { cashRegisterId: CASH_ID, paymentMethod: 'CASH' };
-    expect(CreateCashSaleSchema.safeParse({ ...base, items: [] }).success).toBe(false);
+    expect(CreateCashSaleSchema.safeParse({ ...base, items: [] }).success).toBe(
+      false,
+    );
     for (const quantity of [0, 10_001, 1.5]) {
       expect(
         CreateCashSaleSchema.safeParse({

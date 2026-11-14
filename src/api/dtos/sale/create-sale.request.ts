@@ -26,7 +26,10 @@ const SaleItemSchema = z.object({
     .number('La cantidad debe ser un número')
     .int('La cantidad debe ser un número entero')
     .min(1, 'La cantidad debe ser al menos 1')
-    .max(MAX_ITEM_QUANTITY, `La cantidad no puede superar ${MAX_ITEM_QUANTITY}`),
+    .max(
+      MAX_ITEM_QUANTITY,
+      `La cantidad no puede superar ${MAX_ITEM_QUANTITY}`,
+    ),
 });
 
 /**
@@ -77,7 +80,9 @@ export const CreateInstallmentsSaleSchema = z.object({
     .object({
       amount: z
         .number('El abono inicial debe ser un número')
-        .int('El abono inicial debe ser un número entero en pesos, sin centavos')
+        .int(
+          'El abono inicial debe ser un número entero en pesos, sin centavos',
+        )
         .positive('El abono inicial debe ser mayor que cero')
         .max(MAX_COP_AMOUNT, 'El abono inicial es demasiado alto'),
       method: PaymentMethodSchema,

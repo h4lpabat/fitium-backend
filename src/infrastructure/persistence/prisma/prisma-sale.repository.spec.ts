@@ -81,7 +81,12 @@ describe('PrismaSaleRepository.register', () => {
     });
     expect(data.payments).toEqual({
       create: [
-        { cashRegisterId: CASH_ID, userId: USER_ID, amount: 30_000, method: 'CARD' },
+        {
+          cashRegisterId: CASH_ID,
+          userId: USER_ID,
+          amount: 30_000,
+          method: 'CARD',
+        },
       ],
     });
 

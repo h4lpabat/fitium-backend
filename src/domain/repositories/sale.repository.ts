@@ -37,8 +37,6 @@ export interface SalePaymentDraft {
 }
 
 export interface SaleRepository {
-  create(sale: Sale): Promise<Result<Sale, RepositoryError>>;
-
   /**
    * Persiste la cabecera de la venta junto con sus líneas de detalle y sus
    * pagos en una sola escritura (create anidado). Debe ejecutarse dentro de la

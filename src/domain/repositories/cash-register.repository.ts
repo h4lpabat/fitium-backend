@@ -16,9 +16,6 @@ export interface CashRegisterRepository {
   update(
     cashRegister: CashRegister,
   ): Promise<Result<CashRegister, RepositoryError>>;
-  close(
-    cashRegister: CashRegister,
-  ): Promise<Result<CashRegister, RepositoryError>>;
   findAll(): Promise<Result<CashRegister[], RepositoryError>>;
   findById(
     cashRegisterId: string,
