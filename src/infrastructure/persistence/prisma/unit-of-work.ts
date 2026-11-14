@@ -89,6 +89,18 @@ export function translateTransactionError(error: unknown): Error {
   if (error instanceof RepositoryError) return fromRepositoryError(error);
   if (error instanceof DomainError) return fromDomainError(error);
 
+  // El runtime de Prisma 7 lanza P2028 como `TransactionManagerError`
+  // (subclase de UserFacingError, no de PrismaClientKnownRequestError), así
+  // que se reconoce también por su `code`.
+  if (isTransactionApiError(error)) {
+    return fromRepositoryError(
+      RepositoryError.unavailable(
+        'Conflicto o interrupción de transacción; reintente la operación',
+        { cause: error, meta: { operation: 'transaction' } },
+      ),
+    );
+  }
+
   const mapped = mapPrismaError(error, 'Error en la transacción', {
     operation: 'transaction',
   });
@@ -104,4 +116,12 @@ export function translateTransactionError(error: unknown): Error {
   }
 
   return error instanceof Error ? error : new Error('Error en la transacción');
+}
+
+const TRANSACTION_API_CODES = new Set(['P2028', 'P2034']);
+
+function isTransactionApiError(error: unknown): boolean {
+  if (typeof error !== 'object' || error === null) return false;
+  const code = (error as { code?: unknown }).code;
+  return typeof code === 'string' && TRANSACTION_API_CODES.has(code);
 }

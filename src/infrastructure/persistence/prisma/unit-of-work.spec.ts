@@ -71,6 +71,26 @@ describe('PrismaUnitOfWork: clasificación de errores (I-10)', () => {
     expect(toHttp(error).status).toBe(503);
   });
 
+  it('P2028 como TransactionManagerError (no KnownRequestError) → 503', async () => {
+    // Forma real del runtime de Prisma 7: UserFacingError con `code`.
+    class TransactionManagerError extends Error {
+      name = 'TransactionManagerError';
+      code = 'P2028';
+      meta = {};
+    }
+    const { unitOfWork } = setup({
+      transactionRejects: new TransactionManagerError(
+        'Transaction API error: Transaction already closed',
+      ),
+    });
+
+    const result = await unitOfWork.execute(async () => 'nunca');
+
+    const http = toHttp(result.getError());
+    expect(http.status).toBe(503);
+    expect(http.body.code).toBe('UNAVAILABLE');
+  });
+
   it('P2034 (conflicto de escritura) → 503 reintentable', async () => {
     const { unitOfWork } = setup({
       transactionRejects: new Prisma.PrismaClientKnownRequestError(
