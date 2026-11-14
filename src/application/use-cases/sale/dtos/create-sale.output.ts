@@ -1,10 +1,31 @@
-import { SaleStatusEnum } from 'src/domain/entities/sale.entity';
+import {
+  PaymentMethodEnum,
+  PaymentTypeEnum,
+  SaleStatusEnum,
+} from 'src/domain/entities/sale.entity';
+
+export interface CreateSaleItemOutput {
+  productId: string;
+  description: string;
+  quantity: number;
+  unitPrice: number;
+  subtotal: number;
+}
+
+export interface CreateSalePaymentOutput {
+  amount: number;
+  method: PaymentMethodEnum;
+}
 
 export interface CreateSaleOutput {
   id: string;
   cashRegisterId: string;
-  customerId?: string;
+  customerId: string | null;
+  paymentType: PaymentTypeEnum;
+  status: SaleStatusEnum;
   total: number;
-  pendingBalance?: number;
-  status?: SaleStatusEnum;
+  pendingBalance: number;
+  items: CreateSaleItemOutput[];
+  payments: CreateSalePaymentOutput[];
+  createdAt: Date | null;
 }

@@ -10,7 +10,9 @@ import {
   RepositoryOperation,
 } from 'src/domain/errors/repository.error';
 import {
+  SaleDetailDraft,
   SaleFilters,
+  SalePaymentDraft,
   SaleRepository,
 } from 'src/domain/repositories/sale.repository';
 import {
@@ -30,10 +32,20 @@ const SALE_ENTITY = 'Sale';
 export class PrismaSaleRepository implements SaleRepository {
   constructor(private readonly prismaService: PrismaService) {}
 
-  async create(sale: DomainSale): Promise<Result<DomainSale, RepositoryError>> {
+  withTransaction(tx: Prisma.TransactionClient): SaleRepository {
+    return new PrismaSaleRepository(tx as unknown as PrismaService);
+  }
+
+  async register(
+    sale: DomainSale,
+    details: SaleDetailDraft[],
+    payments: SalePaymentDraft[],
+  ): Promise<Result<DomainSale, RepositoryError>> {
     let record: PrismaSale;
 
     try {
+      // Cabecera + detalle + pagos en un único create anidado: Prisma emite
+      // los INSERT dentro de la transacción activa (la de la venta).
       record = await this.prismaService.sale.create({
         data: {
           cashRegisterId: sale.cashRegisterId,
@@ -43,10 +55,27 @@ export class PrismaSaleRepository implements SaleRepository {
           total: sale.total,
           pendingBalance: sale.pendingBalance,
           status: sale.status,
+          details: {
+            create: details.map((detail) => ({
+              productId: detail.productId,
+              description: detail.description,
+              quantity: detail.quantity,
+              unitPrice: detail.unitPrice,
+              subtotal: detail.subtotal,
+            })),
+          },
+          payments: {
+            create: payments.map((payment) => ({
+              cashRegisterId: payment.cashRegisterId,
+              userId: payment.userId,
+              amount: payment.amount,
+              method: payment.method,
+            })),
+          },
         },
       });
     } catch (error) {
-      return this.failure<DomainSale>(error, 'Error creando la venta', {
+      return this.failure<DomainSale>(error, 'Error registrando la venta', {
         entity: SALE_ENTITY,
         operation: 'create',
       });
