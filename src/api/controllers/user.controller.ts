@@ -29,6 +29,11 @@ import {
   RefreshTokenRequestDto,
   RefreshTokenSchema,
 } from '../dtos/user/refresh-token.request';
+import {
+  ChangeUserStatusRequestDto,
+  ChangeUserStatusSchema,
+  UserIdParamSchema,
+} from '../dtos/user/change-user-status.request';
 import { unwrap } from '../shared/unwrap';
 import { ChangeUserStatusUseCase } from 'src/application/use-cases/user/change-user-status.use-case';
 import { LogoutUseCase } from 'src/application/use-cases/auth/logout.use-case';
@@ -94,8 +99,27 @@ export class UserController {
     return unwrap(await this._changePasswordUseCase.execute(id, request));
   }
 
+  /**
+   * Activa o desactiva un usuario con body explícito `{ isActive: boolean }`.
+   * No hay roles (todos los usuarios son administradores): cualquier usuario
+   * autenticado puede cambiar el estado de otro, pero no desactivarse a sí
+   * mismo ni desactivar al último usuario activo. Desactivar cierra todas las
+   * sesiones del usuario; activar no las restaura.
+   */
   @Patch('/change-status/:id')
-  async changeStatus(@Param('id') id: string) {
-    return unwrap(await this._changeStatusUseCase.execute(id));
+  @HttpCode(HttpStatus.OK)
+  async changeStatus(
+    @Param('id', new ZodValidationPipe(UserIdParamSchema)) id: string,
+    @Body(new ZodValidationPipe(ChangeUserStatusSchema))
+    request: ChangeUserStatusRequestDto,
+    @CurrentUser('sub') actorUserId: string,
+  ) {
+    return unwrap(
+      await this._changeStatusUseCase.execute({
+        targetUserId: id,
+        actorUserId,
+        isActive: request.isActive,
+      }),
+    );
   }
 }

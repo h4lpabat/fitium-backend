@@ -23,6 +23,12 @@ export type AuthErrorCode = (typeof AuthErrorCode)[keyof typeof AuthErrorCode];
 
 export const UserErrorCode = {
   NOT_PERSISTED: 'USER_NOT_PERSISTED',
+  NOT_FOUND: 'USER_NOT_FOUND',
+  /** Mismos códigos que DomainError (`fromDomainError`): 409. */
+  ALREADY_ACTIVE: 'ALREADY_ACTIVE',
+  ALREADY_INACTIVE: 'ALREADY_INACTIVE',
+  CANNOT_DEACTIVATE_SELF: 'USER_CANNOT_DEACTIVATE_SELF',
+  LAST_ACTIVE_USER: 'USER_LAST_ACTIVE_USER',
 } as const;
 
 export type UserErrorCode = (typeof UserErrorCode)[keyof typeof UserErrorCode];
