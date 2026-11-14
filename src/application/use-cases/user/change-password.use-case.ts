@@ -14,6 +14,18 @@ export interface ChangePasswordInput {
   newPassword: string;
 }
 
+/**
+ * Cambia la contraseña del usuario y cierra TODAS sus sesiones, incluida la
+ * actual: en una sola sentencia se guarda el nuevo hash, se incrementa
+ * `tokenVersion` y se borran hash y expiración del refresh. El access token con
+ * el que se hizo la petición deja de ser válido de inmediato (JwtAuthGuard) y el
+ * refresh responde 401 AUTH_SESSION_REVOKED: el cliente debe volver a iniciar
+ * sesión con la contraseña nueva.
+ *
+ * La escritura está condicionada al hash de contraseña verificado: si otro
+ * cambio de contraseña ganó la carrera, responde 409
+ * AUTH_PASSWORD_CHANGE_CONFLICT sin modificar nada.
+ */
 export class ChangePasswordUseCase {
   constructor(
     private readonly _userRepository: UserRepository,
@@ -110,12 +122,35 @@ export class ChangePasswordUseCase {
       return Result.fail(fromDomainError(changeResult.getError()));
     }
 
-    const updateResult = await this._userRepository.update(
-      changeResult.getValue(),
-    );
+    // Comprobación de invariantes del dominio (tope de tokenVersion): cambiar
+    // la contraseña revoca todas las sesiones.
+    const revoked = changeResult.getValue().revokeTokens();
+    if (revoked.isFailure()) {
+      return Result.fail(fromDomainError(revoked.getError()));
+    }
+
+    // Escritura atómica de solo los campos afectados. No se usa `update` con
+    // la entidad leída antes de bcrypt: reescribiría tokenVersion y el hash del
+    // refresh con valores viejos (resucitando tokens revocados o deshaciendo
+    // una rotación concurrente).
+    const updateResult =
+      await this._userRepository.changePasswordAndRevokeSessions(
+        user.id as string,
+        user.passwordHash,
+        revoked.getValue().passwordHash,
+      );
 
     if (updateResult.isFailure()) {
       return Result.fail(fromRepositoryError(updateResult.getError()));
+    }
+
+    if (!updateResult.getValue()) {
+      return Result.fail(
+        ApplicationError.conflict(
+          'La contraseña cambió durante la operación, inténtalo de nuevo',
+          AuthErrorCode.PASSWORD_CHANGE_CONFLICT,
+        ),
+      );
     }
 
     return Result.ok(undefined);

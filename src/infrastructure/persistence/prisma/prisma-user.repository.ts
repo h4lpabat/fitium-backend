@@ -58,13 +58,14 @@ export class PrismaUserRepository implements UserRepository {
     try {
       record = await this._prismaService.user.update({
         where: { id: idResult.getValue() },
+        // Sin campos de sesión (tokenVersion, hashedRefreshToken,
+        // refreshTokenExpiresAt): reescribirlos con valores leídos antes
+        // resucitaría tokens revocados o desharía una rotación concurrente.
+        // Solo los escriben los métodos atómicos dedicados.
         data: {
           name: user.name,
           email: user.email,
           passwordHash: user.passwordHash,
-          hashedRefreshToken: user.hashRefreshToken,
-          refreshTokenExpiresAt: user.refreshTokenExpiresAt,
-          tokenVersion: user.tokenVersion,
         },
       });
     } catch (error) {
@@ -194,7 +195,7 @@ export class PrismaUserRepository implements UserRepository {
     return this.toDomainResult(record, 'read');
   }
 
-  async storeRefreshToken(
+  async startSession(
     userId: string,
     expectedTokenVersion: number,
     newHash: string,
@@ -206,12 +207,15 @@ export class PrismaUserRepository implements UserRepository {
     }
 
     try {
+      // Compare-and-swap: un único UPDATE ... WHERE tokenVersion = leída. Si
+      // dos logins concurrentes leyeron la misma versión, solo uno ve count 1.
       const { count } = await this._prismaService.user.updateMany({
         where: {
           id: idResult.getValue(),
           tokenVersion: expectedTokenVersion,
         },
         data: {
+          tokenVersion: { increment: 1 },
           hashedRefreshToken: newHash,
           refreshTokenExpiresAt: newExpiresAt,
         },
@@ -265,8 +269,45 @@ export class PrismaUserRepository implements UserRepository {
     }
   }
 
+  async changePasswordAndRevokeSessions(
+    userId: string,
+    expectedCurrentPasswordHash: string,
+    newPasswordHash: string,
+  ): Promise<Result<boolean, RepositoryError>> {
+    const idResult = this.validateId(userId, 'update');
+    if (idResult.isFailure()) {
+      return Result.fail(idResult.getError());
+    }
+
+    try {
+      // Una sola sentencia: nueva contraseña + revocación de todas las
+      // sesiones, condicionada al hash de contraseña verificado.
+      const { count } = await this._prismaService.user.updateMany({
+        where: {
+          id: idResult.getValue(),
+          passwordHash: expectedCurrentPasswordHash,
+        },
+        data: {
+          passwordHash: newPasswordHash,
+          tokenVersion: { increment: 1 },
+          hashedRefreshToken: null,
+          refreshTokenExpiresAt: null,
+        },
+      });
+
+      return Result.ok<boolean, RepositoryError>(count === 1);
+    } catch (error) {
+      return this.failure(error, 'Error cambiando la contraseña del usuario', {
+        entity: USER_ENTITY,
+        field: 'passwordHash',
+        operation: 'update',
+      });
+    }
+  }
+
   async revokeAllSessions(
     userId: string,
+    expectedTokenVersion?: number,
   ): Promise<Result<boolean, RepositoryError>> {
     const idResult = this.validateId(userId, 'update');
     if (idResult.isFailure()) {
@@ -275,7 +316,10 @@ export class PrismaUserRepository implements UserRepository {
 
     try {
       const { count } = await this._prismaService.user.updateMany({
-        where: { id: idResult.getValue() },
+        where:
+          expectedTokenVersion === undefined
+            ? { id: idResult.getValue() }
+            : { id: idResult.getValue(), tokenVersion: expectedTokenVersion },
         data: {
           tokenVersion: { increment: 1 },
           hashedRefreshToken: null,

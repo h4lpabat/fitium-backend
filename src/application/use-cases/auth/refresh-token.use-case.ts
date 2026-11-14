@@ -23,11 +23,24 @@ import {
  * Orden de comprobaciones:
  *   1. Firma, algoritmo (HS256), expiración, `typ === 'refresh'` y `jti`.
  *   2. El usuario existe y está activo.
- *   3. `payload.tokenVersion === user.tokenVersion` (no revocado).
+ *   3. `payload.tokenVersion === user.tokenVersion` (no revocado). Si no
+ *      coincide responde 401 AUTH_SESSION_REVOKED SIN revocar nada: es el caso
+ *      de un dispositivo cuya sesión cerró un login posterior (política de una
+ *      sola sesión activa, ver LoginUseCase) o un logout/cambio de contraseña.
+ *      Este chequeo DEBE ir antes del de hash (paso 5): si no, el refresh del
+ *      dispositivo anterior se tomaría como reutilización y cerraría también la
+ *      sesión nueva.
  *   4. La sesión guardada no ha expirado (`hasValidRefreshToken`).
- *   5. sha256(token) coincide con `hashedRefreshToken`. Si NO coincide, el token
- *      ya fue rotado: se trata como reutilización (posible robo) y se revocan
- *      todas las sesiones del usuario.
+ *   5. sha256(token) coincide con `hashedRefreshToken`. Si NO coincide con la
+ *      MISMA tokenVersion, el token ya fue rotado: se trata como reutilización
+ *      (posible robo) y se revocan todas las sesiones del usuario (revocación
+ *      condicionada a la versión leída).
+ *
+ * Requisito para el frontend: dos pestañas del MISMO dispositivo comparten el
+ * refresh token y deben serializar la renovación (single-flight: una sola
+ * petición de refresh en vuelo, el resto espera su resultado). Si ambas
+ * renuevan con el mismo token, la segunda que llegue después de la rotación
+ * presenta un token ya rotado y se revocan todas las sesiones.
  *   6. Rotación atómica (compare-and-swap) del hash en BD. Si otro refresh con
  *      el mismo token ganó la carrera, este responde 401 sin emitir tokens. No
  *      se revoca aquí: puede ser un doble envío legítimo del cliente; si el
@@ -214,8 +227,12 @@ export class RefreshTokenUseCase {
       );
     }
 
+    // Condicionada a la versión leída: si entre la lectura y esta escritura un
+    // login abrió una sesión nueva (tokenVersion + 1), esa sesión no pertenece
+    // a la familia de tokens comprometida y no se cierra.
     const revokeResult = await this._userRepository.revokeAllSessions(
       user.id as string,
+      user.tokenVersion,
     );
     if (revokeResult.isFailure()) {
       return fromRepositoryError(revokeResult.getError());

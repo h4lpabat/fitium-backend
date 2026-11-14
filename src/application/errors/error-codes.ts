@@ -16,6 +16,7 @@ export const AuthErrorCode = {
   FORBIDDEN: 'AUTH_FORBIDDEN',
   INVALID_CURRENT_PASSWORD: 'AUTH_INVALID_CURRENT_PASSWORD',
   PASSWORD_REUSED: 'AUTH_PASSWORD_REUSED',
+  PASSWORD_CHANGE_CONFLICT: 'AUTH_PASSWORD_CHANGE_CONFLICT',
 } as const;
 
 export type AuthErrorCode = (typeof AuthErrorCode)[keyof typeof AuthErrorCode];

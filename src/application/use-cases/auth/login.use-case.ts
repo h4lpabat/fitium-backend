@@ -13,6 +13,25 @@ import {
   fromRepositoryError,
 } from 'src/application/errors/error.mapper';
 
+/**
+ * Inicio de sesión con política de UNA sola sesión activa por usuario.
+ *
+ * Cada login exitoso abre una sesión nueva y cierra la anterior de forma
+ * atómica (`UserRepository.startSession`): incrementa `tokenVersion` y guarda el
+ * hash del nuevo refresh en un único UPDATE condicionado a la versión leída.
+ * Consecuencias:
+ *   - Los access tokens del dispositivo anterior quedan rechazados de inmediato
+ *     por JwtAuthGuard (tokenVersion distinta).
+ *   - Su refresh falla en RefreshTokenUseCase con 401 AUTH_SESSION_REVOKED en el
+ *     chequeo de tokenVersion, que va ANTES del de hash: no se interpreta como
+ *     reutilización y la sesión nueva no se revoca.
+ *   - Dos logins concurrentes del mismo usuario leen la misma versión; solo uno
+ *     gana el compare-and-swap. El perdedor responde 401 AUTH_SESSION_REVOKED
+ *     sin devolver tokens (el cliente puede reintentar, lo que cerrará la sesión
+ *     del ganador, como cualquier login posterior).
+ *   - Una revocación (logout, cambio de contraseña, reutilización) concurrente
+ *     con el login también hace perder el CAS: no se emiten tokens.
+ */
 export class LoginUseCase {
   private _dummyHash?: string;
 
@@ -69,10 +88,21 @@ export class LoginUseCase {
       );
     }
 
+    // Política de UNA sola sesión activa: abrir sesión incrementa
+    // `tokenVersion`, lo que invalida los tokens de la sesión anterior.
+    // `revokeTokens` comprueba además el tope de tokenVersion (INT de PostgreSQL)
+    // y devuelve el usuario con la versión con la que se firman los tokens.
+    const nextVersionResult = user.revokeTokens();
+    if (nextVersionResult.isFailure()) {
+      return Result.fail(fromDomainError(nextVersionResult.getError()));
+    }
+
+    const nextVersionUser = nextVersionResult.getValue();
+
     const subject: TokenSubject = {
       sub: user.id as string,
       name: user.name,
-      tokenVersion: user.tokenVersion,
+      tokenVersion: nextVersionUser.tokenVersion,
     };
 
     let accessToken: string;
@@ -100,7 +130,7 @@ export class LoginUseCase {
     }
 
     // sha256 (no bcrypt): ver refresh-token-hash.ts.
-    const sessionResult = user.setRefreshToken(
+    const sessionResult = nextVersionUser.setRefreshToken(
       hashRefreshToken(refreshToken),
       refreshTokenExpiresAt,
     );
@@ -111,23 +141,25 @@ export class LoginUseCase {
 
     const sessionUser = sessionResult.getValue();
 
-    // Escritura parcial condicionada a la tokenVersion leída: no se usa
-    // `update` completo para no deshacer una revocación concurrente.
-    const saved = await this._userRepository.storeRefreshToken(
+    // Compare-and-swap sobre la tokenVersion leída: incrementa la versión y
+    // guarda el hash en una sola sentencia. Si otro login o una revocación
+    // cambió la versión entre la lectura y la escritura, no se emiten tokens
+    // (los firmados arriba se descartan sin salir del proceso).
+    const started = await this._userRepository.startSession(
       user.id as string,
       user.tokenVersion,
       sessionUser.hashRefreshToken as string,
       sessionUser.refreshTokenExpiresAt as Date,
     );
 
-    if (saved.isFailure()) {
-      return Result.fail(fromRepositoryError(saved.getError()));
+    if (started.isFailure()) {
+      return Result.fail(fromRepositoryError(started.getError()));
     }
 
-    if (!saved.getValue()) {
+    if (!started.getValue()) {
       return Result.fail(
         ApplicationError.unauthorized(
-          'La sesión fue revocada durante el inicio de sesión, inténtalo de nuevo',
+          'La sesión cambió durante el inicio de sesión, inténtalo de nuevo',
           AuthErrorCode.SESSION_REVOKED,
         ),
       );

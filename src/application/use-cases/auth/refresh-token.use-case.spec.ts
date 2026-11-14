@@ -82,13 +82,14 @@ describe('RefreshTokenUseCase', () => {
     const stolen = currentRefresh;
     // logout: revocación atómica.
     await repo.revokeAllSessions(USER_ID);
-    // nuevo login: misma forma que LoginUseCase (versión 4, hash nuevo).
+    // nuevo login: misma forma que LoginUseCase (lee versión 4, abre sesión
+    // con versión 5 y hash nuevo).
     const fresh = tokens.issueRefresh({
       sub: USER_ID,
       name: 'Ana Pérez',
-      tokenVersion: 4,
+      tokenVersion: 5,
     });
-    await repo.storeRefreshToken(
+    await repo.startSession(
       USER_ID,
       4,
       sha256(fresh),
@@ -101,6 +102,39 @@ describe('RefreshTokenUseCase', () => {
     expect(result.getError().kind).toBe('UNAUTHORIZED');
     expect(result.getError().code).toBe(AuthErrorCode.SESSION_REVOKED);
     // La sesión nueva de la víctima no se toca.
+    expect(repo.row!.hashedRefreshToken).toBe(sha256(fresh));
+    expect(repo.row!.tokenVersion).toBe(5);
+  });
+
+  it('reutilización leída antes de un login concurrente: no cierra la sesión nueva', async () => {
+    const first = await useCase.execute({ refreshToken: currentRefresh });
+    expect(first.isSuccess()).toBe(true);
+
+    // Un login abre sesión (v3 -> v4) justo después de que el refresh
+    // reutilizado leyera el usuario con v3 y antes de que revoque.
+    const fresh = tokens.issueRefresh({
+      sub: USER_ID,
+      name: 'Ana Pérez',
+      tokenVersion: 4,
+    });
+    const originalFindById = repo.findById.bind(repo);
+    repo.findById = async (id) => {
+      const read = await originalFindById(id);
+      await repo.startSession(
+        USER_ID,
+        3,
+        sha256(fresh),
+        new Date(Date.now() + 7 * DAY_MS),
+      );
+      return read;
+    };
+
+    const replay = await useCase.execute({ refreshToken: currentRefresh });
+
+    expect(replay.isFailure()).toBe(true);
+    expect(replay.getError().code).toBe(AuthErrorCode.REFRESH_TOKEN_REUSED);
+    // La revocación estaba condicionada a v3: la sesión v4 sigue viva.
+    expect(repo.row!.tokenVersion).toBe(4);
     expect(repo.row!.hashedRefreshToken).toBe(sha256(fresh));
   });
 
