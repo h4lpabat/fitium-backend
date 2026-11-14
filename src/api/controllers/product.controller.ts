@@ -13,6 +13,7 @@ import { FindAllProductsUseCase } from 'src/application/use-cases/product/find-a
 import { FindByIdProductUseCase } from 'src/application/use-cases/product/find-by-id-product.use-case';
 import { UpdateProductUseCase } from 'src/application/use-cases/product/update-product.use-case';
 import { ChangeStatusProductUseCase } from 'src/application/use-cases/product/change-status-product.use-case';
+import { CurrentUser } from '../decorators/current-user.decorator';
 
 @Controller('products')
 export class ProductController {
@@ -26,10 +27,11 @@ export class ProductController {
 
   @Post()
   async create(
+    @CurrentUser('sub') userId: string,
     @Body(new ZodValidationPipe(CreateProductSchema))
     request: CreateProductRequestDto,
   ) {
-    return unwrap(await this.createProductUseCase.execute(request));
+    return unwrap(await this.createProductUseCase.execute(userId, request));
   }
 
   @Patch('change-status/:id')

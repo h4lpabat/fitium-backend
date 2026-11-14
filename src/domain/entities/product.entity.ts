@@ -403,16 +403,6 @@ export class Product {
     );
   }
 
-  /** Ajuste absoluto de inventario (conteo físico, corrección administrativa). */
-  changeStock(stock: number): Result<Product, DomainError> {
-    const result = Product.validateStock(stock);
-    if (result.isFailure()) return Result.fail(result.getError());
-
-    return Result.ok(
-      this.copyWith({ stock: result.getValue(), updatedAt: new Date() }),
-    );
-  }
-
   changeCategory(categoryId: string): Result<Product, DomainError> {
     const result = Product.validateCategoryId(categoryId);
     if (result.isFailure()) return Result.fail(result.getError());

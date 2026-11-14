@@ -63,7 +63,8 @@ export class PrismaProductRepository implements ProductRepository {
           name: product.name,
           price: product.price,
           categoryId: product.categoryId,
-          stock: product.stock,
+          // `stock` se omite a propósito: solo cambia vía increaseStock /
+          // decreaseStock para no pisar escrituras concurrentes (lost update).
         },
       });
     } catch (error) {
@@ -163,6 +164,107 @@ export class PrismaProductRepository implements ProductRepository {
     }
 
     return this.toDomainResult(record, 'read');
+  }
+
+  async increaseStock(
+    productId: string,
+    quantity: number,
+  ): Promise<Result<void, RepositoryError>> {
+    const idResult = this.validateId(productId, 'update');
+    if (idResult.isFailure()) {
+      return Result.fail(idResult.getError());
+    }
+
+    const quantityResult = this.validateStockQuantity(quantity);
+    if (quantityResult.isFailure()) {
+      return Result.fail(quantityResult.getError());
+    }
+
+    try {
+      // UPDATE atómico: la suma la hace PostgreSQL sobre el valor actual de
+      // la fila, no sobre un valor leído previamente en la aplicación.
+      await this._prismaService.product.update({
+        where: { id: idResult.getValue() },
+        data: { stock: { increment: quantityResult.getValue() } },
+      });
+    } catch (error) {
+      // P2025 (registro inexistente) se traduce a NOT_FOUND.
+      return this.failure(error, 'Error aumentando el stock del producto', {
+        entity: PRODUCT_ENTITY,
+        field: 'stock',
+        operation: 'update',
+      });
+    }
+
+    return Result.ok<void, RepositoryError>(undefined);
+  }
+
+  async decreaseStock(
+    productId: string,
+    quantity: number,
+  ): Promise<Result<void, RepositoryError>> {
+    const idResult = this.validateId(productId, 'update');
+    if (idResult.isFailure()) {
+      return Result.fail(idResult.getError());
+    }
+
+    const quantityResult = this.validateStockQuantity(quantity);
+    if (quantityResult.isFailure()) {
+      return Result.fail(quantityResult.getError());
+    }
+
+    const amount = quantityResult.getValue();
+    let count: number;
+
+    try {
+      // UPDATE condicionado: la comprobación y la resta ocurren en la misma
+      // sentencia, por lo que dos salidas concurrentes nunca dejan stock < 0.
+      const result = await this._prismaService.product.updateMany({
+        where: { id: idResult.getValue(), stock: { gte: amount } },
+        data: { stock: { decrement: amount } },
+      });
+      count = result.count;
+    } catch (error) {
+      return this.failure(error, 'Error disminuyendo el stock del producto', {
+        entity: PRODUCT_ENTITY,
+        field: 'stock',
+        operation: 'update',
+      });
+    }
+
+    if (count === 0) {
+      return Result.fail(
+        RepositoryError.insufficientStock(
+          'Stock insuficiente para el producto',
+          {
+            meta: { entity: PRODUCT_ENTITY, field: 'stock', operation: 'update' },
+          },
+        ),
+      );
+    }
+
+    return Result.ok<void, RepositoryError>(undefined);
+  }
+
+  private validateStockQuantity(
+    quantity: unknown,
+  ): Result<number, RepositoryError> {
+    if (
+      typeof quantity !== 'number' ||
+      !Number.isInteger(quantity) ||
+      quantity <= 0
+    ) {
+      return Result.fail(
+        RepositoryError.validation(
+          'La cantidad de stock debe ser un entero mayor que cero',
+          {
+            meta: { entity: PRODUCT_ENTITY, field: 'stock', operation: 'update' },
+          },
+        ),
+      );
+    }
+
+    return Result.ok<number, RepositoryError>(quantity);
   }
 
   private validateId(

@@ -86,18 +86,6 @@ export class UpdateProductUseCase {
       updateProduct = result.getValue();
     }
 
-    if (input.stock !== undefined) {
-      const result = updateProduct.changeStock(input.stock);
-
-      if (result.isFailure()) {
-        return Result.fail(
-          ApplicationError.validation(result.getError().message),
-        );
-      }
-
-      updateProduct = result.getValue();
-    }
-
     const updated = await this.productRepository.update(updateProduct);
 
     if (updated.isFailure()) {

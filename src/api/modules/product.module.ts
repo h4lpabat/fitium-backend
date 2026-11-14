@@ -1,5 +1,6 @@
 import { Module } from '@nestjs/common';
 import { PrismaModule } from 'src/prisma/prisma.module';
+import { UnitOfWork } from 'src/application/shared/unit-of-work';
 import { CreateProductUseCase } from 'src/application/use-cases/product/create-product.use-case';
 import { PrismaProductRepository } from 'src/infrastructure/persistence/prisma/prisma-product.repository';
 import { PrismaCategoryRepository } from 'src/infrastructure/persistence/prisma/prisma-category.repository';
@@ -28,12 +29,12 @@ import { ChangeStatusProductUseCase } from 'src/application/use-cases/product/ch
     {
       provide: CreateProductUseCase,
       useFactory: (
-        productRepository: PrismaProductRepository,
+        unitOfWork: UnitOfWork,
         categoryRepository: PrismaCategoryRepository,
       ) => {
-        return new CreateProductUseCase(productRepository, categoryRepository);
+        return new CreateProductUseCase(unitOfWork, categoryRepository);
       },
-      inject: [PrismaProductRepository, PrismaCategoryRepository],
+      inject: [UnitOfWork, PrismaCategoryRepository],
     },
     {
       provide: UpdateProductUseCase,

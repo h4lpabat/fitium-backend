@@ -3,6 +3,7 @@ import {
   fromDomainError,
   fromRepositoryError,
 } from 'src/application/errors/error.mapper';
+import { InventoryErrorCode } from 'src/application/errors/inventory-error-codes';
 import {
   InventoryMovement,
   InventoryMovementTypeEnum,
@@ -12,7 +13,17 @@ import { CreateInventoryMovementOutput } from './dtos/create-inventory-movement.
 import { InventoryMovementMapper } from 'src/application/mappers/inventory-movement.mapper';
 import { UnitOfWork } from 'src/application/shared/unit-of-work';
 import { CreateAdjustmentInventoryMovementInput } from './dtos/create-adjustment-inventory-movement.input';
+import { applyStockDelta } from './apply-stock-delta';
 
+/**
+ * Ajuste de inventario como DELTA con signo: `quantity > 0` suma unidades y
+ * `quantity < 0` las resta. El movimiento ADJUSTMENT registra exactamente ese
+ * delta, de modo que la suma de movimientos cuadra con el stock.
+ *
+ * Todo ocurre en una transacción: primero la operación atómica de stock
+ * (que falla con CONFLICT si el stock quedaría negativo) y luego el registro
+ * del movimiento. Cualquier fallo lanza y provoca rollback.
+ */
 export class CreateAdjustmentInventoryMovementUseCase {
   constructor(private readonly unitOfWork: UnitOfWork) {}
 
@@ -38,6 +49,8 @@ export class CreateAdjustmentInventoryMovementUseCase {
           throw ApplicationError.notFound('Usuario no encontrado.');
         }
 
+        // Comprobación de existencia: `decreaseStock` no distingue entre
+        // "producto inexistente" y "stock insuficiente".
         const productResult = await productRepository.findById(input.productId);
 
         if (productResult.isFailure()) {
@@ -63,27 +76,28 @@ export class CreateAdjustmentInventoryMovementUseCase {
 
         const inventoryMovement = inventoryMovementResult.getValue();
 
-        const updateStockResult = product.changeStock(
-          inventoryMovement.quantity,
-        );
+        // Pre-validación de dominio solo para entradas (tope MAX_STOCK). Para
+        // salidas NO se valida contra el stock leído (puede estar obsoleto):
+        // la autoridad es el UPDATE condicionado del repositorio.
+        if (inventoryMovement.quantity > 0) {
+          const check = product.increaseStock(inventoryMovement.quantity);
 
-        if (updateStockResult.isFailure()) {
-          throw fromDomainError(updateStockResult.getError());
+          if (check.isFailure()) {
+            throw fromDomainError(check.getError());
+          }
         }
 
-        const updateProduct = updateStockResult.getValue();
+        await applyStockDelta(
+          productRepository,
+          product.id,
+          inventoryMovement.quantity,
+        );
 
         const saved =
           await inventoryMovementRepository.create(inventoryMovement);
 
         if (saved.isFailure()) {
           throw fromRepositoryError(saved.getError());
-        }
-
-        const saveProduct = await productRepository.update(updateProduct);
-
-        if (saveProduct.isFailure()) {
-          throw fromRepositoryError(saveProduct.getError());
         }
 
         return InventoryMovementMapper.toResponseDTO(saved.getValue());
@@ -98,7 +112,7 @@ export class CreateAdjustmentInventoryMovementUseCase {
           ? error
           : ApplicationError.internal(
               'No se pudo registrar el movimiento de inventario',
-              'INVENTORY_MOVEMENT_CREATE_FAILED',
+              InventoryErrorCode.MOVEMENT_CREATE_FAILED,
               error,
             ),
       );
