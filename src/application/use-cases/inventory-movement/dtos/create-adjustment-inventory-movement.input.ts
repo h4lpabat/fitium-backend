@@ -1,5 +1,5 @@
 export interface CreateAdjustmentInventoryMovementInput {
   productId: string;
-  saleId?: string;
+  /** Delta con signo, distinto de cero: positivo suma, negativo resta. */
   quantity: number;
 }

@@ -4,6 +4,8 @@ import { ZodValidationPipe } from 'nestjs-zod';
 import { unwrap } from '../shared/unwrap';
 import { CreateInInventoryMovementUseCase } from 'src/application/use-cases/inventory-movement/create-in-inventory-movement.use-case';
 import {
+  CreateAdjustmentInventoryMovementRequestDto,
+  CreateAdjustmentInventoryMovementSchema,
   CreateInventoryMovementRequestDto,
   CreateInventoryMovementSchema,
 } from '../dtos/inventory-movement/create-inventory-movement.request';
@@ -37,8 +39,8 @@ export class InventoryMovementController {
   @Post('adjustment')
   async adjustment(
     @CurrentUser('sub') id: string,
-    @Body(new ZodValidationPipe(CreateInventoryMovementSchema))
-    request: CreateInventoryMovementRequestDto,
+    @Body(new ZodValidationPipe(CreateAdjustmentInventoryMovementSchema))
+    request: CreateAdjustmentInventoryMovementRequestDto,
   ) {
     return unwrap(
       await this.createAdjustmentInventoryMovementUseCase.execute(id, request),

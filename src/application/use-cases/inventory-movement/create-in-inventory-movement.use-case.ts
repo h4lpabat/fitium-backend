@@ -3,6 +3,7 @@ import {
   fromDomainError,
   fromRepositoryError,
 } from 'src/application/errors/error.mapper';
+import { InventoryErrorCode } from 'src/application/errors/inventory-error-codes';
 import {
   InventoryMovement,
   InventoryMovementTypeEnum,
@@ -12,7 +13,12 @@ import { CreateInInventoryMovementInput } from './dtos/create-in-inventory-movem
 import { CreateInventoryMovementOutput } from './dtos/create-inventory-movement.output';
 import { InventoryMovementMapper } from 'src/application/mappers/inventory-movement.mapper';
 import { UnitOfWork } from 'src/application/shared/unit-of-work';
+import { applyStockDelta } from './apply-stock-delta';
 
+/**
+ * Entrada de inventario (compra, reposición). Suma `quantity` al stock con
+ * un UPDATE atómico y registra el movimiento IN en la misma transacción.
+ */
 export class CreateInInventoryMovementUseCase {
   constructor(private readonly unitOfWork: UnitOfWork) {}
 
@@ -63,27 +69,25 @@ export class CreateInInventoryMovementUseCase {
 
         const inventoryMovement = inventoryMovementResult.getValue();
 
-        const updateStockResult = product.increaseStock(
-          inventoryMovement.quantity,
-        );
+        // Validación de dominio (cantidad > 0, tope MAX_STOCK). La entidad
+        // resultante se descarta: la escritura real es el UPDATE atómico.
+        const check = product.increaseStock(inventoryMovement.quantity);
 
-        if (updateStockResult.isFailure()) {
-          throw fromDomainError(updateStockResult.getError());
+        if (check.isFailure()) {
+          throw fromDomainError(check.getError());
         }
 
-        const updateProduct = updateStockResult.getValue();
+        await applyStockDelta(
+          productRepository,
+          product.id,
+          inventoryMovement.quantity,
+        );
 
         const saved =
           await inventoryMovementRepository.create(inventoryMovement);
 
         if (saved.isFailure()) {
           throw fromRepositoryError(saved.getError());
-        }
-
-        const saveProduct = await productRepository.update(updateProduct);
-
-        if (saveProduct.isFailure()) {
-          throw fromRepositoryError(saveProduct.getError());
         }
 
         return InventoryMovementMapper.toResponseDTO(saved.getValue());
@@ -98,7 +102,7 @@ export class CreateInInventoryMovementUseCase {
           ? error
           : ApplicationError.internal(
               'No se pudo registrar el movimiento de inventario',
-              'INVENTORY_MOVEMENT_CREATE_FAILED',
+              InventoryErrorCode.MOVEMENT_CREATE_FAILED,
               error,
             ),
       );
