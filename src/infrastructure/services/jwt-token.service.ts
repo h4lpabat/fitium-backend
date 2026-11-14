@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { JwtService } from '@nestjs/jwt';
@@ -7,6 +8,9 @@ import {
   TokenSubject,
   TokenType,
 } from '../../domain/services/token.service';
+
+/** Algoritmo fijado para los refresh tokens (firma y verificación). */
+const REFRESH_TOKEN_ALGORITHM = 'HS256';
 
 @Injectable()
 export class JwtTokenService implements TokenService {
@@ -27,10 +31,17 @@ export class JwtTokenService implements TokenService {
 
   generateRefreshToken(subject: TokenSubject): string {
     return this.jwtService.sign(
-      { ...subject, typ: 'refresh' satisfies TokenType },
+      {
+        sub: subject.sub,
+        name: subject.name,
+        tokenVersion: subject.tokenVersion,
+        typ: 'refresh' satisfies TokenType,
+        jti: randomUUID(),
+      },
       {
         secret: this.configService.getOrThrow<string>('JWT_REFRESH_SECRET'),
         expiresIn: this.configService.get('JWT_REFRESH_EXPIRES_IN', '7d'),
+        algorithm: REFRESH_TOKEN_ALGORITHM,
       },
     );
   }
@@ -47,9 +58,21 @@ export class JwtTokenService implements TokenService {
   verifyRefreshToken(token: string): TokenPayload {
     const payload = this.jwtService.verify<TokenPayload>(token, {
       secret: this.configService.getOrThrow<string>('JWT_REFRESH_SECRET'),
+      algorithms: [REFRESH_TOKEN_ALGORITHM],
     });
 
     this.assertTokenType(payload, 'refresh');
+
+    // Los refresh emitidos antes de la rotación no llevan jti ni tokenVersion
+    // numérico: se rechazan y el usuario debe volver a iniciar sesión.
+    if (
+      typeof payload.jti !== 'string' ||
+      payload.jti.length === 0 ||
+      typeof payload.tokenVersion !== 'number'
+    ) {
+      throw new Error('Token de refresco sin identificador o versión');
+    }
+
     return payload;
   }
 

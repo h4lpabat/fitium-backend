@@ -21,6 +21,7 @@ export class LogoutUseCase {
       return Result.fail(ApplicationError.notFound('El usuario no existe'));
     }
 
+    // Validación de invariantes del dominio (límite de tokenVersion).
     const result = user.revokeTokens();
 
     if (result.isFailure()) {
@@ -29,7 +30,10 @@ export class LogoutUseCase {
       );
     }
 
-    const saveResult = await this.userRepository.update(result.getValue());
+    // Revocación atómica en BD (tokenVersion + 1, hash y expiración a null):
+    // invalida access y refresh de todas las sesiones sin reescribir el resto
+    // de columnas del usuario.
+    const saveResult = await this.userRepository.revokeAllSessions(id);
 
     if (saveResult.isFailure()) {
       return Result.fail(fromRepositoryError(saveResult.getError()));
