@@ -194,6 +194,105 @@ export class PrismaUserRepository implements UserRepository {
     return this.toDomainResult(record, 'read');
   }
 
+  async storeRefreshToken(
+    userId: string,
+    expectedTokenVersion: number,
+    newHash: string,
+    newExpiresAt: Date,
+  ): Promise<Result<boolean, RepositoryError>> {
+    const idResult = this.validateId(userId, 'update');
+    if (idResult.isFailure()) {
+      return Result.fail(idResult.getError());
+    }
+
+    try {
+      const { count } = await this._prismaService.user.updateMany({
+        where: {
+          id: idResult.getValue(),
+          tokenVersion: expectedTokenVersion,
+        },
+        data: {
+          hashedRefreshToken: newHash,
+          refreshTokenExpiresAt: newExpiresAt,
+        },
+      });
+
+      return Result.ok<boolean, RepositoryError>(count === 1);
+    } catch (error) {
+      return this.failure(error, 'Error guardando la sesión del usuario', {
+        entity: USER_ENTITY,
+        field: 'hashedRefreshToken',
+        operation: 'update',
+      });
+    }
+  }
+
+  async rotateRefreshToken(
+    userId: string,
+    expectedTokenVersion: number,
+    expectedOldHash: string,
+    newHash: string,
+    newExpiresAt: Date,
+  ): Promise<Result<boolean, RepositoryError>> {
+    const idResult = this.validateId(userId, 'update');
+    if (idResult.isFailure()) {
+      return Result.fail(idResult.getError());
+    }
+
+    try {
+      // Compare-and-swap: un único UPDATE ... WHERE hash = viejo. Si dos
+      // refresh concurrentes presentan el mismo token, solo uno ve count === 1.
+      const { count } = await this._prismaService.user.updateMany({
+        where: {
+          id: idResult.getValue(),
+          tokenVersion: expectedTokenVersion,
+          hashedRefreshToken: expectedOldHash,
+          refreshTokenExpiresAt: { gt: new Date() },
+        },
+        data: {
+          hashedRefreshToken: newHash,
+          refreshTokenExpiresAt: newExpiresAt,
+        },
+      });
+
+      return Result.ok<boolean, RepositoryError>(count === 1);
+    } catch (error) {
+      return this.failure(error, 'Error rotando la sesión del usuario', {
+        entity: USER_ENTITY,
+        field: 'hashedRefreshToken',
+        operation: 'update',
+      });
+    }
+  }
+
+  async revokeAllSessions(
+    userId: string,
+  ): Promise<Result<boolean, RepositoryError>> {
+    const idResult = this.validateId(userId, 'update');
+    if (idResult.isFailure()) {
+      return Result.fail(idResult.getError());
+    }
+
+    try {
+      const { count } = await this._prismaService.user.updateMany({
+        where: { id: idResult.getValue() },
+        data: {
+          tokenVersion: { increment: 1 },
+          hashedRefreshToken: null,
+          refreshTokenExpiresAt: null,
+        },
+      });
+
+      return Result.ok<boolean, RepositoryError>(count === 1);
+    } catch (error) {
+      return this.failure(error, 'Error revocando las sesiones del usuario', {
+        entity: USER_ENTITY,
+        field: 'tokenVersion',
+        operation: 'update',
+      });
+    }
+  }
+
   private validateId(
     id: unknown,
     operation: RepositoryOperation,

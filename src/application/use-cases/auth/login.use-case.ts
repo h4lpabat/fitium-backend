@@ -8,6 +8,7 @@ import { Result } from 'src/shared/result';
 import { LoginInput } from './dtos/login.input';
 import { LoginOutput } from './dtos/login.output';
 import { TokenService, TokenSubject } from 'src/domain/services/token.service';
+import { hashRefreshToken } from './refresh-token-hash';
 
 export class LoginUseCase {
   private _dummyHash?: string;
@@ -95,47 +96,44 @@ export class LoginUseCase {
       );
     }
 
-    let hashRefreshToken: string;
-
-    try {
-      hashRefreshToken = await this._passwordHasher.hash(refreshToken);
-    } catch (cause) {
-      return Result.fail(
-        ApplicationError.infrastructure(
-          'No se pudo iniciar sesión en este momento',
-          AuthErrorCode.TOKEN_GENERATION_FAILED,
-          cause,
-        ),
-      );
-    }
-
-    let updateUser = user;
-
-    const result = updateUser.setRefreshToken(
-      hashRefreshToken,
+    // sha256 (no bcrypt): ver refresh-token-hash.ts.
+    const sessionResult = user.setRefreshToken(
+      hashRefreshToken(refreshToken),
       refreshTokenExpiresAt,
     );
 
-    if (result.isFailure()) {
+    if (sessionResult.isFailure()) {
       return Result.fail(
-        ApplicationError.validation(result.getError().message),
+        ApplicationError.validation(sessionResult.getError().message),
       );
     }
 
-    updateUser = result.getValue();
+    const sessionUser = sessionResult.getValue();
 
-    const saved = await this._userRepository.update(updateUser);
+    // Escritura parcial condicionada a la tokenVersion leída: no se usa
+    // `update` completo para no deshacer una revocación concurrente.
+    const saved = await this._userRepository.storeRefreshToken(
+      user.id as string,
+      user.tokenVersion,
+      sessionUser.hashRefreshToken as string,
+      sessionUser.refreshTokenExpiresAt as Date,
+    );
 
     if (saved.isFailure()) {
       return Result.fail(fromRepositoryError(saved.getError()));
     }
 
+    if (!saved.getValue()) {
+      return Result.fail(
+        ApplicationError.unauthorized(
+          'La sesión fue revocada durante el inicio de sesión, inténtalo de nuevo',
+          AuthErrorCode.SESSION_REVOKED,
+        ),
+      );
+    }
+
     return Result.ok(
-      UserMapper.toLoginResponseDTO(
-        saved.getValue(),
-        accessToken,
-        refreshToken,
-      ),
+      UserMapper.toLoginResponseDTO(sessionUser, accessToken, refreshToken),
     );
   }
 
