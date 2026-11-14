@@ -66,9 +66,34 @@ export class InMemoryUserRepository implements UserRepository {
     return Result.ok(user);
   }
 
+  /** Misma semántica que PrismaUserRepository.update: sin campos de sesión. */
   async update(user: User): Promise<Result<User, RepositoryError>> {
     this.fullUpdateCalls++;
-    return Result.ok(user);
+    if (this.row && this.row.id === user.id) {
+      this.row.name = user.name;
+      this.row.email = user.email;
+      this.row.passwordHash = user.passwordHash;
+    }
+    return Result.ok(this.toDomain() ?? user);
+  }
+
+  async changePasswordAndRevokeSessions(
+    userId: string,
+    expectedCurrentPasswordHash: string,
+    newPasswordHash: string,
+  ): Promise<Result<boolean, RepositoryError>> {
+    if (
+      !this.row ||
+      this.row.id !== userId ||
+      this.row.passwordHash !== expectedCurrentPasswordHash
+    ) {
+      return Result.ok(false);
+    }
+    this.row.passwordHash = newPasswordHash;
+    this.row.tokenVersion += 1;
+    this.row.hashedRefreshToken = null;
+    this.row.refreshTokenExpiresAt = null;
+    return Result.ok(true);
   }
 
   async updateStatus(user: User): Promise<Result<User, RepositoryError>> {

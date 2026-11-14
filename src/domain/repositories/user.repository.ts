@@ -4,6 +4,13 @@ import { User } from '../entities/user.entity';
 
 export interface UserRepository {
   create(user: User): Promise<Result<User, RepositoryError>>;
+  /**
+   * Actualiza los datos de perfil (`name`, `email`, `passwordHash`). NO escribe
+   * los campos de sesión (`tokenVersion`, `hashedRefreshToken`,
+   * `refreshTokenExpiresAt`): esos solo los modifican los métodos atómicos
+   * (`startSession`, `rotateRefreshToken`, `revokeAllSessions`,
+   * `changePasswordAndRevokeSessions`).
+   */
   update(user: User): Promise<Result<User, RepositoryError>>;
   updateStatus(user: User): Promise<Result<User, RepositoryError>>;
   findAll(): Promise<Result<User[], RepositoryError>>;
@@ -53,5 +60,20 @@ export interface UserRepository {
   revokeAllSessions(
     userId: string,
     expectedTokenVersion?: number,
+  ): Promise<Result<boolean, RepositoryError>>;
+
+  /**
+   * Cambia la contraseña y revoca todas las sesiones en una sola sentencia:
+   * `passwordHash = newPasswordHash`, `tokenVersion = tokenVersion + 1`,
+   * `hashedRefreshToken = null`, `refreshTokenExpiresAt = null`. Condicionada a
+   * que el hash actual siga siendo `expectedCurrentPasswordHash` (el que se
+   * verificó), para que dos cambios concurrentes no se pisen.
+   * @returns `true` si se actualizó la fila; `false` si la contraseña cambió
+   * entre la lectura y la escritura (o el usuario ya no existe).
+   */
+  changePasswordAndRevokeSessions(
+    userId: string,
+    expectedCurrentPasswordHash: string,
+    newPasswordHash: string,
   ): Promise<Result<boolean, RepositoryError>>;
 }
