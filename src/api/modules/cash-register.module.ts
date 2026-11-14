@@ -4,6 +4,7 @@ import { FindAllCashRegisterUseCase } from 'src/application/use-cases/cash-regis
 import { FindOpenCashRegisterUseCase } from 'src/application/use-cases/cash-register/find-open-cash-register.use-case';
 import { PrismaCashRegisterRepository } from 'src/infrastructure/persistence/prisma/prisma-cash-register.repository';
 import { PrismaModule } from 'src/prisma/prisma.module';
+import { UnitOfWork } from 'src/application/shared/unit-of-work';
 import { CashRegisterController } from '../controllers/cash-register.controller';
 import { CloseCashRegisterUseCase } from 'src/application/use-cases/cash-register/close-cash-register.use-case';
 import { FindByIdCashRegisterUseCase } from 'src/application/use-cases/cash-register/find-by-id-cash-register.use-case';
@@ -23,9 +24,11 @@ import { FindByIdCashRegisterUseCase } from 'src/application/use-cases/cash-regi
     },
     {
       provide: CloseCashRegisterUseCase,
-      useFactory: (cashRegisterRepository: PrismaCashRegisterRepository) =>
-        new CloseCashRegisterUseCase(cashRegisterRepository),
-      inject: [PrismaCashRegisterRepository],
+      // El cierre (UPDATE condicional + SUM + expectedAmount) va en una
+      // transacción: usa el UnitOfWork global de PrismaModule.
+      useFactory: (unitOfWork: UnitOfWork) =>
+        new CloseCashRegisterUseCase(unitOfWork),
+      inject: [UnitOfWork],
     },
     {
       provide: FindAllCashRegisterUseCase,

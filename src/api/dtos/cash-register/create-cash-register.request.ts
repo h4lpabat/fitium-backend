@@ -12,7 +12,8 @@ export const CloseCashRegisterSchema = z.object({
   countedAmount: z
     .number('El saldo contado debe ser un número')
     .int('El saldo contado debe ser un número entero en pesos, sin centavos')
-    .positive('El saldo contado debe ser mayor que cero')
+    // 0 es un arqueo válido (cajón vacío): debe poder registrarse el faltante.
+    .nonnegative('El saldo contado no puede ser negativo')
     .max(99_999_999, 'El saldo contado es demasiado alto'),
 });
 

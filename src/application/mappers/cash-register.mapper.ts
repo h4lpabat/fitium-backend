@@ -1,6 +1,7 @@
 import { CashRegister } from 'src/domain/entities/cash-register.entity';
 import { CreateCashRegisterOutput } from '../use-cases/cash-register/dtos/create-cash-register.output';
 import { DetailsCashRegisterOutput } from '../use-cases/cash-register/dtos/details-cash-register.output';
+import { CloseCashRegisterOutput } from '../use-cases/cash-register/dtos/close-cash-register.output';
 
 export class CashRegisterMapper {
   static toResponseDTO(cashRegister: CashRegister): CreateCashRegisterOutput {
@@ -16,6 +17,17 @@ export class CashRegisterMapper {
       closedAt: cashRegister.closedAt,
       expectedAmount: cashRegister.expectedAmount,
       countedAmount: cashRegister.countedAmount,
+    };
+  }
+
+  static toCloseResponseDTO(
+    cashRegister: CashRegister,
+    cashPaymentsTotal: number,
+  ): CloseCashRegisterOutput {
+    return {
+      ...CashRegisterMapper.toResponseDTO(cashRegister),
+      cashPaymentsTotal,
+      difference: cashRegister.difference,
     };
   }
 

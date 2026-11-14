@@ -11,6 +11,8 @@ import { PrismaMembershipPlanRepository } from './prisma-membership-plan.reposit
 import { PrismaProductRepository } from './prisma-product.repository';
 import { PrismaInventoryMovementRepository } from './prisma-inventory-movement.repository';
 import { PrismaUserRepository } from './prisma-user.repository';
+import { PrismaSaleRepository } from './prisma-sale.repository';
+import { PrismaCashRegisterRepository } from './prisma-cash-register.repository';
 
 @Injectable()
 export class PrismaUnitOfWork extends UnitOfWork {
@@ -21,6 +23,8 @@ export class PrismaUnitOfWork extends UnitOfWork {
     private readonly prismaMembershipPlanRepository: PrismaMembershipPlanRepository,
     private readonly prismaProductRepository: PrismaProductRepository,
     private readonly prismaInventoryMovementRepository: PrismaInventoryMovementRepository,
+    private readonly prismaSaleRepository: PrismaSaleRepository,
+    private readonly prismaCashRegisterRepository: PrismaCashRegisterRepository,
   ) {
     super();
   }
@@ -40,6 +44,9 @@ export class PrismaUnitOfWork extends UnitOfWork {
             productRepository: this.prismaProductRepository.withTransaction(tx),
             inventoryMovementRepository:
               this.prismaInventoryMovementRepository.withTransaction(tx),
+            saleRepository: this.prismaSaleRepository.withTransaction(tx),
+            cashRegisterRepository:
+              this.prismaCashRegisterRepository.withTransaction(tx),
           };
 
           return await work(repos);

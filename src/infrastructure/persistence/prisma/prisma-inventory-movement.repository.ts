@@ -46,6 +46,7 @@ export class PrismaInventoryMovementRepository implements InventoryMovementRepos
         data: {
           productId: movement.productId,
           userId: movement.userId,
+          saleId: movement.saleId,
           quantity: movement.quantity,
           type: movement.type,
         },
