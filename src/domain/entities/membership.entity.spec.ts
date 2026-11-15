@@ -114,6 +114,15 @@ describe('Membership.create: fin exclusivo con meses (regla de negocio M1)', () 
     expect(endDateFor('2026-12-31', 1)).toBe('2027-01-31');
   });
 
+  it('renovación encadenada: 31-ene +1 mes -> 1-mar; la siguiente empieza el 1-mar +1 mes -> 1-abr', () => {
+    const first = create('2026-01-31', 1);
+    const next = create(first.endDate.toISOString().slice(0, 10), 1);
+
+    expect(first.endDate.toISOString().slice(0, 10)).toBe('2026-03-01');
+    expect(next.startDate.getTime()).toBe(first.endDate.getTime());
+    expect(next.endDate.toISOString().slice(0, 10)).toBe('2026-04-01');
+  });
+
   it('15-nov + 12 meses termina el 15-nov del año siguiente', () => {
     expect(endDateFor('2026-11-15', 12)).toBe('2027-11-15');
   });

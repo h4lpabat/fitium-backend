@@ -10,11 +10,15 @@ import { z } from 'zod';
  * como texto: se convierte a entero. `page` >= 1 (por defecto 1) y
  * `pageSize` 1..100 (por defecto 50).
  */
+/** Página máxima aceptada: evita `skip` gigantes (o no seguros) en la BD. */
+export const MAX_PAGE = 1_000_000;
+
 export const paginationFields = {
   page: z.coerce
     .number({ message: 'La página debe ser un número' })
     .int({ message: 'La página debe ser un número entero' })
     .min(1, { message: 'La página debe ser mayor o igual a 1' })
+    .max(MAX_PAGE, { message: `La página no puede superar ${MAX_PAGE}` })
     .default(DEFAULT_PAGE),
   pageSize: z.coerce
     .number({ message: 'El tamaño de página debe ser un número' })

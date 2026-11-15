@@ -341,29 +341,41 @@ export class PrismaCashRegisterRepository implements CashRegisterRepository {
       // REPEATABLE READ de solo lectura: ambas ven la misma instantánea, así
       // una venta confirmada entre las dos no aparece en una y no en la otra.
       // En serie: un cliente de transacción interactiva no admite consultas
-      // en paralelo. Debe llamarse con el cliente raíz (no dentro de otra
-      // transacción del UoW).
-      [paymentGroups, saleGroups] = await this._prismaService.$transaction(
-        async (tx) => {
-          // Prisma no tiene opción "read only": se fija en la propia
-          // transacción (PostgreSQL permite pasar a READ ONLY en cualquier
-          // momento antes de escribir).
-          await tx.$executeRaw`SET TRANSACTION READ ONLY`;
-          const payments = await tx.payment.groupBy({
-            by: ['method'],
-            _sum: { amount: true },
-            where: this.registerPaymentsWhere(id),
-          });
-          const sales = await tx.sale.groupBy({
-            by: ['status'],
-            _count: { _all: true },
-            _sum: { pendingBalance: true },
-            where: { cashRegisterId: id },
-          });
-          return [payments, sales] as const;
-        },
-        { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead },
-      );
+      // en paralelo. Con el cliente raíz abre su propia transacción; sobre
+      // un cliente de transacción (withTransaction) no existe `$transaction`:
+      // se usa esa misma transacción (ya da una instantánea coherente según
+      // su aislamiento) y las agregaciones van en serie sobre ella.
+      const aggregate = async (tx: Prisma.TransactionClient) => {
+        const payments = await tx.payment.groupBy({
+          by: ['method'],
+          _sum: { amount: true },
+          where: this.registerPaymentsWhere(id),
+        });
+        const sales = await tx.sale.groupBy({
+          by: ['status'],
+          _count: { _all: true },
+          _sum: { pendingBalance: true },
+          where: { cashRegisterId: id },
+        });
+        return [payments, sales] as const;
+      };
+      const client = this._prismaService as Partial<PrismaService>;
+      if (typeof client.$transaction !== 'function') {
+        [paymentGroups, saleGroups] = await aggregate(
+          this._prismaService as unknown as Prisma.TransactionClient,
+        );
+      } else {
+        [paymentGroups, saleGroups] = await this._prismaService.$transaction(
+          async (tx) => {
+            // Prisma no tiene opción "read only": se fija en la propia
+            // transacción (PostgreSQL permite pasar a READ ONLY en cualquier
+            // momento antes de escribir).
+            await tx.$executeRaw`SET TRANSACTION READ ONLY`;
+            return aggregate(tx);
+          },
+          { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead },
+        );
+      }
     } catch (error) {
       return this.failure(error, 'Error calculando el resumen de la caja', {
         entity: CASH_REGISTER_ENTITY,

@@ -187,6 +187,46 @@ describe('PrismaCashRegisterRepository (venta / cierre)', () => {
       });
     });
 
+    it('funciona sobre un cliente de transacción (withTransaction, sin $transaction): agregaciones en serie sobre ese cliente', async () => {
+      const { repository, prisma } = setup();
+      const order: string[] = [];
+      const txClient = {
+        payment: {
+          groupBy: jest.fn(async () => {
+            order.push('payments');
+            return [{ method: 'CASH', _sum: { amount: 10_000 } }];
+          }),
+        },
+        sale: {
+          groupBy: jest.fn(async () => {
+            order.push('sales');
+            return [
+              {
+                status: 'PAID',
+                _count: { _all: 1 },
+                _sum: { pendingBalance: 0 },
+              },
+            ];
+          }),
+        },
+      };
+      const scoped = repository.withTransaction(
+        txClient as unknown as Parameters<typeof repository.withTransaction>[0],
+      );
+
+      const result = await scoped.getSummaryTotals(CASH_ID);
+
+      expect(result.isSuccess()).toBe(true);
+      expect(result.getValue()).toEqual({
+        paymentsByMethod: { CASH: 10_000, CARD: 0, TRANSFER: 0 },
+        salesCount: 1,
+        cancelledSalesCount: 0,
+        pendingBalanceTotal: 0,
+      });
+      expect(order).toEqual(['payments', 'sales']);
+      expect(prisma.$transaction).not.toHaveBeenCalled();
+    });
+
     it('las dos agregaciones van en UNA transacción REPEATABLE READ de solo lectura (misma instantánea), en serie y sobre el cliente de la transacción', async () => {
       const { repository, prisma, tx } = setup();
       const order: string[] = [];

@@ -3,6 +3,7 @@ import { PageRequest } from 'src/domain/repositories/pagination';
 import { Result } from 'src/shared/result';
 
 const MAX_PAGE_SIZE = 100;
+const MAX_PAGE = 1_000_000;
 
 /**
  * Traduce una página (`page` >= 1, `pageSize` 1..100, enteros) a `skip`/`take`
@@ -16,6 +17,7 @@ export function toPageArgs(
   const valid =
     Number.isInteger(page?.page) &&
     page.page >= 1 &&
+    page.page <= MAX_PAGE &&
     Number.isInteger(page?.pageSize) &&
     page.pageSize >= 1 &&
     page.pageSize <= MAX_PAGE_SIZE;
