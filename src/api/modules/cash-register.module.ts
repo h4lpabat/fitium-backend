@@ -8,6 +8,7 @@ import { UnitOfWork } from 'src/application/shared/unit-of-work';
 import { CashRegisterController } from '../controllers/cash-register.controller';
 import { CloseCashRegisterUseCase } from 'src/application/use-cases/cash-register/close-cash-register.use-case';
 import { FindByIdCashRegisterUseCase } from 'src/application/use-cases/cash-register/find-by-id-cash-register.use-case';
+import { GetCashRegisterSummaryUseCase } from 'src/application/use-cases/cash-register/get-cash-register-summary.use-case';
 
 @Module({
   imports: [PrismaModule],
@@ -40,6 +41,12 @@ import { FindByIdCashRegisterUseCase } from 'src/application/use-cases/cash-regi
       provide: FindByIdCashRegisterUseCase,
       useFactory: (cashRegisterRepository: PrismaCashRegisterRepository) =>
         new FindByIdCashRegisterUseCase(cashRegisterRepository),
+      inject: [PrismaCashRegisterRepository],
+    },
+    {
+      provide: GetCashRegisterSummaryUseCase,
+      useFactory: (cashRegisterRepository: PrismaCashRegisterRepository) =>
+        new GetCashRegisterSummaryUseCase(cashRegisterRepository),
       inject: [PrismaCashRegisterRepository],
     },
     {

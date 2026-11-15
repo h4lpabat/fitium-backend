@@ -9,7 +9,9 @@ import {
   RepositoryOperation,
 } from 'src/domain/errors/repository.error';
 import {
+  CashRegisterPaymentsByMethod,
   CashRegisterRepository,
+  CashRegisterSummaryTotals,
   CloseCashRegisterCommand,
 } from 'src/domain/repositories/cash-register.repository';
 import {
@@ -271,13 +273,10 @@ export class PrismaCashRegisterRepository implements CashRegisterRepository {
       // (un SUM crudo de PostgreSQL llegaría como BigInt).
       const result = await this._prismaService.payment.aggregate({
         _sum: { amount: true },
-        where: {
-          cashRegisterId: idResult.getValue(),
-          method: PaymentMethod.CASH,
-          sale: {
-            status: { not: SaleStatus.CANCELLED },
-          },
-        },
+        where: this.registerPaymentsWhere(
+          idResult.getValue(),
+          PaymentMethod.CASH,
+        ),
       });
       sum = result._sum.amount;
     } catch (error) {
@@ -316,6 +315,99 @@ export class PrismaCashRegisterRepository implements CashRegisterRepository {
     }
 
     return this.toDomainResult(record, 'update');
+  }
+
+  async getSummaryTotals(
+    cashRegisterId: string,
+  ): Promise<Result<CashRegisterSummaryTotals, RepositoryError>> {
+    const idResult = this.validateId(cashRegisterId, 'read');
+    if (idResult.isFailure()) {
+      return Result.fail(idResult.getError());
+    }
+    const id = idResult.getValue();
+
+    let paymentGroups: Array<{
+      method: PaymentMethod;
+      _sum: { amount: number | null };
+    }>;
+    let saleGroups: Array<{
+      status: SaleStatus;
+      _count: { _all: number };
+      _sum: { pendingBalance: number | null };
+    }>;
+
+    try {
+      // Dos agregaciones en la BD (sin traer filas). Lecturas simples: para
+      // un resumen informativo no hace falta transacción.
+      [paymentGroups, saleGroups] = await Promise.all([
+        this._prismaService.payment.groupBy({
+          by: ['method'],
+          _sum: { amount: true },
+          where: this.registerPaymentsWhere(id),
+        }),
+        this._prismaService.sale.groupBy({
+          by: ['status'],
+          _count: { _all: true },
+          _sum: { pendingBalance: true },
+          where: { cashRegisterId: id },
+        }),
+      ]);
+    } catch (error) {
+      return this.failure(error, 'Error calculando el resumen de la caja', {
+        entity: CASH_REGISTER_ENTITY,
+        field: 'id',
+        operation: 'read',
+      });
+    }
+
+    const paymentsByMethod: CashRegisterPaymentsByMethod = {
+      CASH: 0,
+      CARD: 0,
+      TRANSFER: 0,
+    };
+    for (const group of paymentGroups) {
+      paymentsByMethod[group.method] = toInt(group._sum.amount);
+    }
+
+    let salesCount = 0;
+    let cancelledSalesCount = 0;
+    let pendingBalanceTotal = 0;
+    for (const group of saleGroups) {
+      const count = toInt(group._count._all);
+      if (group.status === SaleStatus.CANCELLED) {
+        cancelledSalesCount += count;
+        continue;
+      }
+      salesCount += count;
+      if (group.status === SaleStatus.PENDING) {
+        pendingBalanceTotal += toInt(group._sum.pendingBalance);
+      }
+    }
+
+    return Result.ok({
+      paymentsByMethod,
+      salesCount,
+      cancelledSalesCount,
+      pendingBalanceTotal,
+    });
+  }
+
+  /**
+   * Único filtro de "pagos que cuentan en la caja": registrados en ella
+   * (payments.cashRegisterId) y de una venta no cancelada. Lo usan el cierre
+   * (`sumCashPayments`) y el resumen, para que no diverjan.
+   */
+  private registerPaymentsWhere(
+    cashRegisterId: string,
+    method?: PaymentMethod,
+  ): Prisma.PaymentWhereInput {
+    return {
+      cashRegisterId,
+      ...(method === undefined ? {} : { method }),
+      sale: {
+        status: { not: SaleStatus.CANCELLED },
+      },
+    };
   }
 
   private validateId(
@@ -399,6 +491,10 @@ export class PrismaCashRegisterRepository implements CashRegisterRepository {
   private mapStatusDomain(status: CashRegisterStatus): CashRegisterStatusEnum {
     return DOMAIN_STATUS_MAPPER[status];
   }
+}
+
+function toInt(value: number | bigint | null | undefined): number {
+  return value === null || value === undefined ? 0 : Number(value);
 }
 
 const DOMAIN_STATUS_MAPPER: Record<CashRegisterStatus, CashRegisterStatusEnum> =
