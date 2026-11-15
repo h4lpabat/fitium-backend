@@ -1,56 +1,51 @@
-// import {
-//   BadRequestException,
-//   Body,
-//   Controller,
-//   Get,
-//   Param,
-//   Patch,
-//   Post,
-// } from '@nestjs/common';
-// import { CreateMembershipUseCase } from 'src/application/use-cases/membership/create-membership.use-case';
-// import { FindAllMembershipUseCase } from 'src/application/use-cases/membership/find-all-membership.use-case';
-// import { FindAllMembershipByMemberUseCase } from 'src/application/use-cases/membership/find-all-membership-by-member.use-case';
-// import { CreateMembershipRequestDto } from '../dtos/membership/create-membership.request';
+import { Controller, Get, Param, Query } from '@nestjs/common';
+import { ZodValidationPipe } from 'nestjs-zod';
+import { FindAllMembershipsUseCase } from 'src/application/use-cases/membership/find-all-memberships.use-case';
+import { FindByIdMembershipUseCase } from 'src/application/use-cases/membership/find-by-id-membership.use-case';
+import { FindMembershipsByCustomerUseCase } from 'src/application/use-cases/membership/find-memberships-by-customer.use-case';
+import {
+  FindAllMembershipsQueryDto,
+  FindAllMembershipsSchema,
+} from '../dtos/membership/find-all-memberships.request';
+import { IdParamDto, IdParamSchema } from '../dtos/shared/id';
+import { unwrap } from '../shared/unwrap';
 
-// @Controller('memberships')
-// export class MembershipController {
-//   constructor(
-//     private readonly createMembershipUseCase: CreateMembershipUseCase,
-//     private readonly findAllMembershipUseCase: FindAllMembershipUseCase,
-//     private readonly findAllMembershipByMemberUseCase: FindAllMembershipByMemberUseCase,
-//   ) {}
+/**
+ * Membresías: SOLO LECTURA. Se crean únicamente al vender un plan
+ * (`POST /sales/cash` o `/sales/installments`), dentro de la transacción de la
+ * venta; por eso no hay POST/PATCH/DELETE aquí.
+ */
+@Controller('memberships')
+export class MembershipController {
+  constructor(
+    private readonly findAllMembershipsUseCase: FindAllMembershipsUseCase,
+    private readonly findMembershipsByCustomerUseCase: FindMembershipsByCustomerUseCase,
+    private readonly findByIdMembershipUseCase: FindByIdMembershipUseCase,
+  ) {}
 
-//   @Post()
-//   async create(@Body() request: CreateMembershipRequestDto) {
-//     const membership = await this.createMembershipUseCase.execute(request);
+  @Get()
+  async findAll(
+    @Query(new ZodValidationPipe(FindAllMembershipsSchema))
+    query: FindAllMembershipsQueryDto,
+  ) {
+    return unwrap(await this.findAllMembershipsUseCase.execute(query));
+  }
 
-//     if (membership.isFailure()) {
-//       return new BadRequestException(membership.getError().message);
-//     }
+  // Declarada antes de `:id` para que "customer" no se interprete como un id.
+  @Get('customer/:customerId')
+  async findByCustomer(
+    @Param('customerId', new ZodValidationPipe(IdParamSchema))
+    customerId: IdParamDto,
+  ) {
+    return unwrap(
+      await this.findMembershipsByCustomerUseCase.execute(customerId),
+    );
+  }
 
-//     return membership.getValue();
-//   }
-
-//   @Get()
-//   async findAll() {
-//     const memberships = await this.findAllMembershipUseCase.execute();
-
-//     if (memberships.isFailure()) {
-//       return new BadRequestException(memberships.getError().message);
-//     }
-
-//     return memberships.getValue();
-//   }
-
-//   @Get('member/:id')
-//   async findAllByMember(@Param('id') memberId: string) {
-//     const memberships =
-//       await this.findAllMembershipByMemberUseCase.execute(memberId);
-
-//     if (memberships.isFailure()) {
-//       return new BadRequestException(memberships.getError().message);
-//     }
-
-//     return memberships.getValue();
-//   }
-// }
+  @Get(':id')
+  async findById(
+    @Param('id', new ZodValidationPipe(IdParamSchema)) id: IdParamDto,
+  ) {
+    return unwrap(await this.findByIdMembershipUseCase.execute(id));
+  }
+}

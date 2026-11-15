@@ -1,48 +1,39 @@
-// import { Module } from '@nestjs/common';
-// import { PrismaModule } from 'src/prisma/prisma.module';
-// import { PrismaUnitOfWork } from 'src/infrastructure/persistence/prisma/unit-of-work';
-// import { CreateMembershipUseCase } from 'src/application/use-cases/membership/create-membership.use-case';
-// import { PrismaMembershipRepository } from 'src/infrastructure/persistence/prisma/prisma-membership.repository';
-// import { FindAllMembershipUseCase } from 'src/application/use-cases/membership/find-all-membership.use-case';
-// import { FindAllMembershipByMemberUseCase } from 'src/application/use-cases/membership/find-all-membership-by-member.use-case';
-// import { PrismaCustomerRepository } from 'src/infrastructure/persistence/prisma/prisma-customer.repository';
-// import { MembershipController } from '../controllers/membership.controller';
+import { Module } from '@nestjs/common';
+import { UnitOfWork } from 'src/application/shared/unit-of-work';
+import { FindAllMembershipsUseCase } from 'src/application/use-cases/membership/find-all-memberships.use-case';
+import { FindByIdMembershipUseCase } from 'src/application/use-cases/membership/find-by-id-membership.use-case';
+import { FindMembershipsByCustomerUseCase } from 'src/application/use-cases/membership/find-memberships-by-customer.use-case';
+import { PrismaModule } from 'src/prisma/prisma.module';
+import { MembershipController } from '../controllers/membership.controller';
 
-// @Module({
-//   imports: [PrismaModule],
-//   providers: [
-//     {
-//       provide: PrismaUnitOfWork,
-//       useClass: PrismaUnitOfWork,
-//     },
-//     {
-//       provide: CreateMembershipUseCase,
-//       useFactory: (unitOfWork: PrismaUnitOfWork) => {
-//         return new CreateMembershipUseCase(unitOfWork);
-//       },
-//       inject: [PrismaUnitOfWork],
-//     },
-//     {
-//       provide: FindAllMembershipUseCase,
-//       useFactory: (membershipRepository: PrismaMembershipRepository) => {
-//         return new FindAllMembershipUseCase(membershipRepository);
-//       },
-//       inject: [PrismaMembershipRepository],
-//     },
-//     {
-//       provide: FindAllMembershipByMemberUseCase,
-//       useFactory: (
-//         membershipRepository: PrismaMembershipRepository,
-//         memberRepository: PrismaCustomerRepository,
-//       ) => {
-//         return new FindAllMembershipByMemberUseCase(
-//           membershipRepository,
-//           memberRepository,
-//         );
-//       },
-//       inject: [PrismaMembershipRepository, PrismaCustomerRepository],
-//     },
-//   ],
-//   controllers: [MembershipController],
-// })
-// export class MembershipModule {}
+/**
+ * Consultas de membresías. Pasan por el UnitOfWork: expiran las vencidas y
+ * leen en la misma transacción. Los repositorios los provee PrismaModule
+ * (global).
+ */
+@Module({
+  imports: [PrismaModule],
+  providers: [
+    {
+      provide: FindAllMembershipsUseCase,
+      useFactory: (unitOfWork: UnitOfWork) =>
+        new FindAllMembershipsUseCase(unitOfWork),
+      inject: [UnitOfWork],
+    },
+    {
+      provide: FindMembershipsByCustomerUseCase,
+      useFactory: (unitOfWork: UnitOfWork) =>
+        new FindMembershipsByCustomerUseCase(unitOfWork),
+      inject: [UnitOfWork],
+    },
+    {
+      provide: FindByIdMembershipUseCase,
+      useFactory: (unitOfWork: UnitOfWork) =>
+        new FindByIdMembershipUseCase(unitOfWork),
+      inject: [UnitOfWork],
+    },
+  ],
+  controllers: [MembershipController],
+  exports: [],
+})
+export class MembershipModule {}

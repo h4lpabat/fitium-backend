@@ -56,8 +56,11 @@ export class PrismaSaleRepository implements SaleRepository {
           pendingBalance: sale.pendingBalance,
           status: sale.status,
           details: {
+            // Producto XOR plan: el campo ausente queda `undefined` y Prisma
+            // no lo envía (la columna queda NULL).
             create: details.map((detail) => ({
               productId: detail.productId,
+              planId: detail.planId,
               description: detail.description,
               quantity: detail.quantity,
               unitPrice: detail.unitPrice,
@@ -160,19 +163,51 @@ export class PrismaSaleRepository implements SaleRepository {
     const where: Prisma.SaleWhereInput = {};
 
     if (filters.cashRegisterId !== undefined) {
-      const productIdResult = this.validateId(filters.cashRegisterId, 'read');
+      const cashRegisterIdResult = this.validateId(
+        filters.cashRegisterId,
+        'read',
+        'El ID de la caja',
+      );
 
-      if (productIdResult.isFailure()) {
+      if (cashRegisterIdResult.isFailure()) {
         return Result.fail<DomainSale[], RepositoryError>(
-          productIdResult.getError(),
+          cashRegisterIdResult.getError(),
         );
       }
 
-      where.cashRegisterId = productIdResult.getValue();
+      where.cashRegisterId = cashRegisterIdResult.getValue();
+    }
+
+    if (filters.customerId !== undefined) {
+      const customerIdResult = this.validateId(
+        filters.customerId,
+        'read',
+        'El ID del cliente',
+      );
+
+      if (customerIdResult.isFailure()) {
+        return Result.fail<DomainSale[], RepositoryError>(
+          customerIdResult.getError(),
+        );
+      }
+
+      where.customerId = customerIdResult.getValue();
     }
 
     if (filters.type !== undefined) {
       where.paymentType = filters.type;
+    }
+
+    if (filters.status !== undefined) {
+      const status = MAP_STATUS_PRISMA[filters.status];
+      if (status === undefined) {
+        return Result.fail<DomainSale[], RepositoryError>(
+          RepositoryError.validation('Estado de venta no válido', {
+            meta: { entity: SALE_ENTITY, field: 'status', operation: 'read' },
+          }),
+        );
+      }
+      where.status = status;
     }
 
     if (filters.startDate !== undefined || filters.endDate !== undefined) {
@@ -187,9 +222,7 @@ export class PrismaSaleRepository implements SaleRepository {
     try {
       records = await this.prismaService.sale.findMany({
         where,
-        orderBy: {
-          createdAt: 'desc',
-        },
+        orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
       });
     } catch (error) {
       return this.failure<DomainSale[]>(error, 'Error obteniendo las ventas', {
@@ -216,10 +249,11 @@ export class PrismaSaleRepository implements SaleRepository {
   private validateId(
     id: unknown,
     operation: RepositoryOperation,
+    label = 'El ID de la venta',
   ): Result<string, RepositoryError> {
     if (typeof id !== 'string' || id.trim().length === 0) {
       return Result.fail<string, RepositoryError>(
-        RepositoryError.validation('El ID de la venta es obligatorio', {
+        RepositoryError.validation(`${label} es obligatorio`, {
           meta: { entity: SALE_ENTITY, field: 'id', operation },
         }),
       );
@@ -229,7 +263,7 @@ export class PrismaSaleRepository implements SaleRepository {
 
     if (!UUID_PATTERN.test(normalized)) {
       return Result.fail<string, RepositoryError>(
-        RepositoryError.validation('El ID de la venta no es un UUID válido', {
+        RepositoryError.validation(`${label} no es un UUID válido`, {
           meta: { entity: SALE_ENTITY, field: 'id', operation },
         }),
       );
@@ -303,4 +337,10 @@ export const MAP_STATUS_DOMAIN: Record<SaleStatus, SaleStatusEnum> = {
   [SaleStatus.PAID]: SaleStatusEnum.PAID,
   [SaleStatus.CANCELLED]: SaleStatusEnum.CANCELLED,
   [SaleStatus.PENDING]: SaleStatusEnum.PENDING,
+};
+
+const MAP_STATUS_PRISMA: Record<SaleStatusEnum, SaleStatus> = {
+  [SaleStatusEnum.PAID]: SaleStatus.PAID,
+  [SaleStatusEnum.CANCELLED]: SaleStatus.CANCELLED,
+  [SaleStatusEnum.PENDING]: SaleStatus.PENDING,
 };

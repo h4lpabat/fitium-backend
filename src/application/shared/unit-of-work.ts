@@ -2,6 +2,7 @@ import { CashRegisterRepository } from 'src/domain/repositories/cash-register.re
 import { CustomerRepository } from 'src/domain/repositories/customer.repository';
 import { InventoryMovementRepository } from 'src/domain/repositories/inventory-movement.repository';
 import { MembershipPlanRepository } from 'src/domain/repositories/membership-plan.repository';
+import { MembershipRepository } from 'src/domain/repositories/membership.repository';
 import { PaymentRepository } from 'src/domain/repositories/payment.repository';
 import { ProductRepository } from 'src/domain/repositories/product.repository';
 import { SaleItemRepository } from 'src/domain/repositories/sale-item.repository';
@@ -19,6 +20,7 @@ export interface UnitOfWorkRepositories {
   cashRegisterRepository: CashRegisterRepository;
   paymentRepository: PaymentRepository;
   saleItemRepository: SaleItemRepository;
+  membershipRepository: MembershipRepository;
 }
 
 export abstract class UnitOfWork {

@@ -3,12 +3,14 @@ import { PrismaModule } from 'src/prisma/prisma.module';
 import { UnitOfWork } from 'src/application/shared/unit-of-work';
 import { CreateCashSaleUseCase } from 'src/application/use-cases/sale/create-cash-sale.use-case';
 import { CreateInstallmentsSaleUseCase } from 'src/application/use-cases/sale/create-installments-sale.use-case';
+import { FindAllSalesUseCase } from 'src/application/use-cases/sale/find-all-sales.use-case';
+import { FindByIdSaleUseCase } from 'src/application/use-cases/sale/find-by-id-sale.use-case';
 import { SaleController } from '../controllers/sale.controller';
 
 /**
  * Las ventas se registran en una sola transacción (UnitOfWork): los
  * repositorios transaccionales (venta, caja, producto, movimientos, usuario,
- * cliente) los provee PrismaModule (global).
+ * cliente, plan, membresía) los provee PrismaModule (global).
  */
 @Module({
   imports: [PrismaModule],
@@ -23,6 +25,18 @@ import { SaleController } from '../controllers/sale.controller';
       provide: CreateInstallmentsSaleUseCase,
       useFactory: (unitOfWork: UnitOfWork) =>
         new CreateInstallmentsSaleUseCase(unitOfWork),
+      inject: [UnitOfWork],
+    },
+    {
+      provide: FindAllSalesUseCase,
+      useFactory: (unitOfWork: UnitOfWork) =>
+        new FindAllSalesUseCase(unitOfWork),
+      inject: [UnitOfWork],
+    },
+    {
+      provide: FindByIdSaleUseCase,
+      useFactory: (unitOfWork: UnitOfWork) =>
+        new FindByIdSaleUseCase(unitOfWork),
       inject: [UnitOfWork],
     },
   ],

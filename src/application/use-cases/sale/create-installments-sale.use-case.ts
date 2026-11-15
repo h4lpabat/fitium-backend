@@ -17,7 +17,10 @@ import { registerSale } from './register-sale';
  * es una venta de contado). `pendingBalance = total - abono`, estado PENDING.
  */
 export class CreateInstallmentsSaleUseCase {
-  constructor(private readonly unitOfWork: UnitOfWork) {}
+  constructor(
+    private readonly unitOfWork: UnitOfWork,
+    private readonly clock: () => Date = () => new Date(),
+  ) {}
 
   async execute(
     userId: string,
@@ -56,6 +59,7 @@ export class CreateInstallmentsSaleUseCase {
     }
 
     return registerSale(this.unitOfWork, {
+      now: this.clock(),
       userId,
       cashRegisterId: input.cashRegisterId,
       customerId: input.customerId,

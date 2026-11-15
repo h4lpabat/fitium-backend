@@ -15,7 +15,10 @@ import { registerSale } from './register-sale';
  * registra un único pago por ese total con el medio indicado. Nace `PAID`.
  */
 export class CreateCashSaleUseCase {
-  constructor(private readonly unitOfWork: UnitOfWork) {}
+  constructor(
+    private readonly unitOfWork: UnitOfWork,
+    private readonly clock: () => Date = () => new Date(),
+  ) {}
 
   async execute(
     userId: string,
@@ -30,6 +33,7 @@ export class CreateCashSaleUseCase {
     }
 
     return registerSale(this.unitOfWork, {
+      now: this.clock(),
       userId,
       cashRegisterId: input.cashRegisterId,
       customerId: input.customerId ?? null,
