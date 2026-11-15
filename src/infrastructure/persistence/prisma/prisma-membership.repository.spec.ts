@@ -4,6 +4,7 @@ import { PrismaService } from 'src/prisma/prisma.service';
 import { PrismaMembershipRepository } from './prisma-membership.repository';
 
 const CUSTOMER_ID = '66666666-6666-4666-8666-666666666666';
+const SALE_ID = '77777777-7777-4777-8777-777777777777';
 const TODAY = new Date('2026-11-14T00:00:00.000Z');
 
 function setup() {
@@ -12,6 +13,7 @@ function setup() {
     $queryRaw: jest.fn(async () => [{ id: CUSTOMER_ID }]),
     membership: {
       findMany: jest.fn(async () => []),
+      updateMany: jest.fn(async () => ({ count: 0 })),
       aggregate: jest.fn(async () => ({
         _max: { endDate: new Date('2026-12-01T00:00:00.000Z') },
       })),
@@ -125,5 +127,39 @@ describe('PrismaMembershipRepository', () => {
       },
       { status: 'CANCELLED' },
     ]);
+  });
+
+  it('cancelActiveBySaleId: un solo updateMany solo sobre ACTIVE vigentes de la venta', async () => {
+    const { client, repository } = setup();
+    client.membership.updateMany.mockResolvedValueOnce({ count: 1 });
+
+    const result = await repository.cancelActiveBySaleId(
+      SALE_ID.toUpperCase(),
+      TODAY,
+    );
+
+    expect(result.getValue()).toBe(1);
+    expect(client.membership.updateMany).toHaveBeenCalledTimes(1);
+    expect(client.membership.updateMany).toHaveBeenCalledWith({
+      where: {
+        saleId: SALE_ID,
+        status: 'ACTIVE',
+        endDate: { gt: TODAY },
+      },
+      data: { status: 'CANCELLED' },
+    });
+  });
+
+  it('cancelActiveBySaleId valida id y fecha antes de escribir', async () => {
+    const { client, repository } = setup();
+
+    expect(
+      (await repository.cancelActiveBySaleId('no-uuid', TODAY)).getError().code,
+    ).toBe('VALIDATION');
+    expect(
+      (await repository.cancelActiveBySaleId(SALE_ID, new Date('x'))).getError()
+        .code,
+    ).toBe('VALIDATION');
+    expect(client.membership.updateMany).not.toHaveBeenCalled();
   });
 });

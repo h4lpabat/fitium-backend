@@ -186,3 +186,68 @@ describe('PrismaSaleRepository: líneas de plan y filtros', () => {
     expect(findMany).toHaveBeenCalledTimes(1);
   });
 });
+
+describe('PrismaSaleRepository.update', () => {
+  it('persiste los datos de cancelación (status, cancelledAt, cancelledById, cancellationReason)', async () => {
+    const cancelledAt = new Date('2026-11-14T15:00:00.000Z');
+    const update = jest.fn(
+      async ({ data }: { data: Record<string, unknown> }) => ({
+        id: SALE_ID,
+        cashRegisterId: CASH_ID,
+        userId: USER_ID,
+        customerId: CUSTOMER_ID,
+        paymentType: 'INSTALLMENTS',
+        total: 100_000,
+        pendingBalance: 70_000,
+        status: data.status,
+        createdAt: new Date('2026-11-14T10:00:00.000Z'),
+        updatedAt: cancelledAt,
+        cancelledAt: data.cancelledAt ?? null,
+        cancelledById: data.cancelledById ?? null,
+        cancellationReason: data.cancellationReason ?? null,
+      }),
+    );
+    const repository = new PrismaSaleRepository({
+      sale: { update },
+    } as unknown as PrismaService);
+
+    const persisted = Sale.fromPersistence({
+      id: SALE_ID,
+      cashRegisterId: CASH_ID,
+      userId: USER_ID,
+      customerId: CUSTOMER_ID,
+      paymentType: PaymentTypeEnum.INSTALLMENTS,
+      total: 100_000,
+      pendingBalance: 70_000,
+      status: SaleStatusEnum.PENDING,
+      createdAt: new Date('2026-11-14T10:00:00.000Z'),
+      updatedAt: new Date('2026-11-14T10:00:00.000Z'),
+      cancelledAt: null,
+      cancelledById: null,
+      cancellationReason: null,
+    });
+    const cancelled = persisted
+      .cancel({
+        cancelledById: USER_ID,
+        reason: 'Cliente desistió',
+        cancelledAt,
+      })
+      .getValue();
+
+    const result = await repository.update(cancelled);
+
+    const data = update.mock.calls[0][0].data;
+    expect(data).toMatchObject({
+      status: SaleStatusEnum.CANCELLED,
+      pendingBalance: 70_000,
+      cancelledAt,
+      cancelledById: USER_ID,
+      cancellationReason: 'Cliente desistió',
+    });
+    const saved = result.getValue();
+    expect(saved.isCancelled()).toBe(true);
+    expect(saved.cancelledById).toBe(USER_ID);
+    expect(saved.cancellationReason).toBe('Cliente desistió');
+    expect(saved.cancelledAt).toEqual(cancelledAt);
+  });
+});

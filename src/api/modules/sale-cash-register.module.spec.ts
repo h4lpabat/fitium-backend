@@ -2,6 +2,7 @@ import { Test } from '@nestjs/testing';
 import { UnitOfWork } from 'src/application/shared/unit-of-work';
 import { CloseCashRegisterUseCase } from 'src/application/use-cases/cash-register/close-cash-register.use-case';
 import { OpenCashRegisterUseCase } from 'src/application/use-cases/cash-register/open-cash-register.use-case';
+import { CancelSaleUseCase } from 'src/application/use-cases/sale/cancel-sale.use-case';
 import { CreateCashSaleUseCase } from 'src/application/use-cases/sale/create-cash-sale.use-case';
 import { CreateInstallmentsSaleUseCase } from 'src/application/use-cases/sale/create-installments-sale.use-case';
 import { PrismaUnitOfWork } from 'src/infrastructure/persistence/prisma/unit-of-work';
@@ -28,6 +29,7 @@ describe('SaleModule / CashRegisterModule (DI)', () => {
     expect(moduleRef.get(CreateInstallmentsSaleUseCase)).toBeInstanceOf(
       CreateInstallmentsSaleUseCase,
     );
+    expect(moduleRef.get(CancelSaleUseCase)).toBeInstanceOf(CancelSaleUseCase);
     expect(moduleRef.get(CloseCashRegisterUseCase)).toBeInstanceOf(
       CloseCashRegisterUseCase,
     );

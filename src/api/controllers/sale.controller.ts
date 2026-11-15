@@ -1,6 +1,16 @@
-import { Body, Controller, Get, Param, Post, Query } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Get,
+  HttpCode,
+  HttpStatus,
+  Param,
+  Post,
+  Query,
+} from '@nestjs/common';
 import { ZodValidationPipe } from 'nestjs-zod';
 import { unwrap } from '../shared/unwrap';
+import { CancelSaleUseCase } from 'src/application/use-cases/sale/cancel-sale.use-case';
 import { CreateCashSaleUseCase } from 'src/application/use-cases/sale/create-cash-sale.use-case';
 import { CreateInstallmentsSaleUseCase } from 'src/application/use-cases/sale/create-installments-sale.use-case';
 import { FindAllSalesUseCase } from 'src/application/use-cases/sale/find-all-sales.use-case';
@@ -11,6 +21,10 @@ import {
   CreateInstallmentsSaleRequestDto,
   CreateInstallmentsSaleSchema,
 } from '../dtos/sale/create-sale.request';
+import {
+  CancelSaleRequestDto,
+  CancelSaleSchema,
+} from '../dtos/sale/cancel-sale.request';
 import {
   FindAllSalesQueryDto,
   FindAllSalesSchema,
@@ -25,6 +39,7 @@ export class SaleController {
     private readonly createInstallmentsSaleUseCase: CreateInstallmentsSaleUseCase,
     private readonly findAllSalesUseCase: FindAllSalesUseCase,
     private readonly findByIdSaleUseCase: FindByIdSaleUseCase,
+    private readonly cancelSaleUseCase: CancelSaleUseCase,
   ) {}
 
   @Post('cash')
@@ -61,5 +76,21 @@ export class SaleController {
     @Param('id', new ZodValidationPipe(IdParamSchema)) id: IdParamDto,
   ) {
     return unwrap(await this.findByIdSaleUseCase.execute(id));
+  }
+
+  /**
+   * Anula la venta (solo con su caja aún abierta): devuelve stock, cancela
+   * membresías vigentes y responde la venta completa (forma de GET :id).
+   * Quién anula sale del JWT.
+   */
+  @Post(':id/cancel')
+  @HttpCode(HttpStatus.OK)
+  async cancel(
+    @CurrentUser('sub') userId: string,
+    @Param('id', new ZodValidationPipe(IdParamSchema)) id: IdParamDto,
+    @Body(new ZodValidationPipe(CancelSaleSchema))
+    request: CancelSaleRequestDto,
+  ) {
+    return unwrap(await this.cancelSaleUseCase.execute(userId, id, request));
   }
 }

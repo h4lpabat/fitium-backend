@@ -64,4 +64,16 @@ export interface MembershipRepository {
    * no existe.
    */
   lockCustomer(customerId: string): Promise<Result<boolean, RepositoryError>>;
+
+  /**
+   * Cancela, en UN solo `UPDATE`, las membresías creadas por la venta que
+   * siguen vigentes o programadas: `status = ACTIVE` y `endDate > today`.
+   * Las EXPIRED, las ya CANCELLED y las ACTIVE vencidas (`endDate <= today`,
+   * EXPIRED efectivas aún sin marcar) no se tocan. Debe ejecutarse dentro de
+   * la transacción de la anulación. Devuelve cuántas filas cambió.
+   */
+  cancelActiveBySaleId(
+    saleId: string,
+    today: Date,
+  ): Promise<Result<number, RepositoryError>>;
 }

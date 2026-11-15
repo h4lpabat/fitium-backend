@@ -1,6 +1,7 @@
 import { Module } from '@nestjs/common';
 import { PrismaModule } from 'src/prisma/prisma.module';
 import { UnitOfWork } from 'src/application/shared/unit-of-work';
+import { CancelSaleUseCase } from 'src/application/use-cases/sale/cancel-sale.use-case';
 import { CreateCashSaleUseCase } from 'src/application/use-cases/sale/create-cash-sale.use-case';
 import { CreateInstallmentsSaleUseCase } from 'src/application/use-cases/sale/create-installments-sale.use-case';
 import { FindAllSalesUseCase } from 'src/application/use-cases/sale/find-all-sales.use-case';
@@ -37,6 +38,11 @@ import { SaleController } from '../controllers/sale.controller';
       provide: FindByIdSaleUseCase,
       useFactory: (unitOfWork: UnitOfWork) =>
         new FindByIdSaleUseCase(unitOfWork),
+      inject: [UnitOfWork],
+    },
+    {
+      provide: CancelSaleUseCase,
+      useFactory: (unitOfWork: UnitOfWork) => new CancelSaleUseCase(unitOfWork),
       inject: [UnitOfWork],
     },
   ],
