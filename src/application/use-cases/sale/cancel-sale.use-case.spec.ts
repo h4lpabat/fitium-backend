@@ -761,9 +761,7 @@ describe('CancelSaleUseCase', () => {
       });
       expectNoWrites(repos);
       expect(holder.db.sales[SALE_ID].status).toBe(SaleStatusEnum.PAID);
-      expect(holder.db.memberships[0].status).toBe(
-        MembershipStatusEnum.ACTIVE,
-      );
+      expect(holder.db.memberships[0].status).toBe(MembershipStatusEnum.ACTIVE);
     });
 
     it('la comprobación va DESPUÉS del bloqueo del cliente y antes de cualquier escritura', async () => {
@@ -771,18 +769,15 @@ describe('CancelSaleUseCase', () => {
 
       await useCase.execute(CANCELLER_ID, SALE_ID, { reason: REASON });
 
-      expect(repos.membershipRepository.findLaterChained).toHaveBeenCalledWith(
-        {
-          customerId: CUSTOMER_ID,
-          fromDate: new Date('2026-12-01T00:00:00.000Z'),
-          excludeSaleId: SALE_ID,
-        },
-      );
+      expect(repos.membershipRepository.findLaterChained).toHaveBeenCalledWith({
+        customerId: CUSTOMER_ID,
+        fromDate: new Date('2026-12-01T00:00:00.000Z'),
+        excludeSaleId: SALE_ID,
+      });
       expect(
         repos.membershipRepository.lockCustomer.mock.invocationCallOrder[0],
       ).toBeLessThan(
-        repos.membershipRepository.findLaterChained.mock
-          .invocationCallOrder[0],
+        repos.membershipRepository.findLaterChained.mock.invocationCallOrder[0],
       );
     });
 
@@ -817,9 +812,7 @@ describe('CancelSaleUseCase', () => {
       });
       expect(again.isSuccess()).toBe(true);
       expect(holder.db.sales[SALE_ID].status).toBe(SaleStatusEnum.CANCELLED);
-      expect(
-        holder.db.memberships.map((m) => [m.id, m.status]),
-      ).toEqual([
+      expect(holder.db.memberships.map((m) => [m.id, m.status])).toEqual([
         [MEMBERSHIP_ACTIVE, MembershipStatusEnum.CANCELLED],
         [MEMBERSHIP_LATER, MembershipStatusEnum.CANCELLED],
       ]);
@@ -842,7 +835,30 @@ describe('CancelSaleUseCase', () => {
       });
 
       expect(result.isSuccess()).toBe(true);
-      expect(repos.membershipRepository.findLaterChained).not.toHaveBeenCalled();
+      expect(
+        repos.membershipRepository.findLaterChained,
+      ).not.toHaveBeenCalled();
+    });
+
+    it('si la membresía ACTIVE de esta venta termina HOY (endDate == hoy Bogotá), no se comprueba nada y se anula', async () => {
+      const { holder, repos, useCase } = setup((db) => {
+        withLaterSale(db);
+        db.memberships[0] = membership(
+          MEMBERSHIP_ACTIVE,
+          MembershipStatusEnum.ACTIVE,
+          TODAY.toISOString(),
+        );
+      });
+
+      const result = await useCase.execute(CANCELLER_ID, SALE_ID, {
+        reason: REASON,
+      });
+
+      expect(result.isSuccess()).toBe(true);
+      expect(
+        repos.membershipRepository.findLaterChained,
+      ).not.toHaveBeenCalled();
+      expect(holder.db.sales[SALE_ID].status).toBe(SaleStatusEnum.CANCELLED);
     });
 
     it('venta solo de productos: no se comprueba ningún plan posterior', async () => {
@@ -859,7 +875,9 @@ describe('CancelSaleUseCase', () => {
       });
 
       expect(result.isSuccess()).toBe(true);
-      expect(repos.membershipRepository.findLaterChained).not.toHaveBeenCalled();
+      expect(
+        repos.membershipRepository.findLaterChained,
+      ).not.toHaveBeenCalled();
     });
   });
 
