@@ -4,7 +4,7 @@ const CASH_ID = '55555555-5555-4555-8555-555555555555';
 const CUSTOMER_ID = '66666666-6666-4666-8666-666666666666';
 
 describe('FindAllSalesSchema', () => {
-  it('acepta filtros válidos y convierte fechas YYYY-MM-DD a límites del día', () => {
+  it('acepta filtros válidos y convierte fechas YYYY-MM-DD a límites del día de Bogotá', () => {
     const parsed = FindAllSalesSchema.parse({
       cashRegisterId: CASH_ID,
       customerId: CUSTOMER_ID,
@@ -19,8 +19,8 @@ describe('FindAllSalesSchema', () => {
       customerId: CUSTOMER_ID,
       status: 'PENDING',
       paymentType: 'INSTALLMENTS',
-      startDate: new Date('2026-11-01T00:00:00.000Z'),
-      endDate: new Date('2026-11-30T23:59:59.999Z'),
+      startDate: new Date('2026-11-01T05:00:00.000Z'),
+      endDate: new Date('2026-12-01T04:59:59.999Z'),
     });
   });
 

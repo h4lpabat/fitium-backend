@@ -1,4 +1,5 @@
 import { Result } from 'src/shared/result';
+import { bogotaToday } from 'src/shared/bogota-date';
 import { MembershipStatusEnum } from '../enums/membership-status.enum';
 import { DomainError } from '../errors/domain.error';
 
@@ -397,8 +398,11 @@ export class Membership {
   /**
    * Activa si el estado es `ACTIVE` y la fecha está en `[startDate, endDate)`.
    * Un `atDate` inválido devuelve `false` (nunca lanza).
+   *
+   * `atDate` es un día de calendario a las 00:00Z (`bogotaToday()`); si se
+   * omite, se usa el día actual de Bogotá, no el día UTC.
    */
-  isActive(atDate: Date = new Date()): boolean {
+  isActive(atDate: Date = bogotaToday()): boolean {
     if (this._status !== MembershipStatusEnum.ACTIVE) {
       return false;
     }
@@ -416,7 +420,7 @@ export class Membership {
   }
 
   /** Días completos restantes hasta `endDate` (exclusiva). Nunca negativo. */
-  getRemainingDays(atDate: Date = new Date()): number {
+  getRemainingDays(atDate: Date = bogotaToday()): number {
     if (!this.isActive(atDate)) {
       return 0;
     }
