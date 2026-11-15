@@ -14,6 +14,7 @@ import {
   InventoryMovementTypeEnum,
 } from 'src/domain/entities/inventory-movement.entity';
 import { Sale } from 'src/domain/entities/sale.entity';
+import { MembershipStatusEnum } from 'src/domain/enums/membership-status.enum';
 import { DomainError } from 'src/domain/errors/domain.error';
 import { bogotaToday } from 'src/shared/bogota-date';
 import { Result } from 'src/shared/result';
@@ -56,7 +57,11 @@ import { loadSaleDetail } from './load-sale-detail';
  * 6. Líneas de la venta. Si hay línea de plan: cliente `FOR NO KEY UPDATE`
  *    (`lockCustomer`, el mismo que una venta de plan), para que una venta de
  *    plan simultánea del mismo cliente no encadene su fecha de inicio con
- *    una membresía que esta anulación va a cancelar.
+ *    una membresía que esta anulación va a cancelar. Con el cliente
+ *    bloqueado: si una membresía vigente/programada de esta venta tiene
+ *    detrás una renovación encadenada de OTRA venta no anulada, 409
+ *    `SALE_HAS_LATER_MEMBERSHIP` (anular primero la posterior; si no, el
+ *    cliente quedaría sin cobertura hasta el inicio de la posterior).
  * 7. Escrituras: stock en orden de `productId` (mismo orden que la venta),
  *    un movimiento CANCELLATION por línea de producto, membresías y, por
  *    último, la cabecera de la venta.
@@ -162,6 +167,15 @@ export class CancelSaleUseCase {
         }
         // `false` (cliente inexistente) no puede darse por la FK; no bloquea
         // la anulación.
+
+        // Con el cliente ya bloqueado, ninguna venta de plan simultánea
+        // puede encadenar otra membresía mientras comprobamos.
+        await rejectIfLaterMembership(
+          repos,
+          saleIdLocked,
+          sale.customerId,
+          today,
+        );
       }
 
       // --- 7. Escrituras --------------------------------------------------
@@ -231,6 +245,58 @@ export class CancelSaleUseCase {
     }
 
     return Result.ok(transactionResult.getValue());
+  }
+}
+
+/**
+ * I1: si una membresía de esta venta que se va a cancelar (ACTIVE con
+ * `endDate > today`) tiene detrás una renovación encadenada de OTRA venta no
+ * anulada (`startDate >= endDate`), anularla dejaría al cliente sin cobertura
+ * entre hoy y el inicio de la posterior. Se rechaza con 409: hay que anular
+ * primero la venta posterior. LANZA.
+ */
+async function rejectIfLaterMembership(
+  { membershipRepository }: UnitOfWorkRepositories,
+  saleId: string,
+  customerId: string,
+  today: Date,
+): Promise<void> {
+  const ownResult = await membershipRepository.findAll({ saleId });
+  if (ownResult.isFailure()) {
+    throw fromRepositoryError(ownResult.getError());
+  }
+
+  const endDates = ownResult
+    .getValue()
+    .filter(
+      (membership) =>
+        membership.status === MembershipStatusEnum.ACTIVE &&
+        membership.endDate.getTime() > today.getTime(),
+    )
+    .map((membership) => membership.endDate.getTime());
+  if (endDates.length === 0) {
+    return;
+  }
+
+  const laterResult = await membershipRepository.findLaterChained({
+    customerId,
+    fromDate: new Date(Math.min(...endDates)),
+    excludeSaleId: saleId,
+  });
+  if (laterResult.isFailure()) {
+    throw fromRepositoryError(laterResult.getError());
+  }
+  const later = laterResult.getValue();
+  if (later !== null) {
+    throw ApplicationError.conflict(
+      'El cliente tiene un plan posterior comprado después de este. Anula primero esa venta.',
+      SaleErrorCode.HAS_LATER_MEMBERSHIP,
+      {
+        saleId,
+        laterSaleId: later.saleId,
+        laterMembershipId: later.membershipId,
+      },
+    );
   }
 }
 

@@ -76,4 +76,23 @@ export interface MembershipRepository {
     saleId: string,
     today: Date,
   ): Promise<Result<number, RepositoryError>>;
+
+  /**
+   * Primera membresía (`startDate` asc, `id` asc) del cliente que esté
+   * `ACTIVE`, pertenezca a OTRA venta (`saleId != excludeSaleId`) no anulada y
+   * empiece en `fromDate` o después: una renovación encadenada detrás de una
+   * membresía de `excludeSaleId` que termina en `fromDate`. `null` si no hay.
+   * Para que sea fiable frente a ventas de plan simultáneas debe llamarse
+   * DESPUÉS de `lockCustomer` en la misma transacción.
+   */
+  findLaterChained(params: {
+    customerId: string;
+    fromDate: Date;
+    excludeSaleId: string;
+  }): Promise<Result<LaterChainedMembership | null, RepositoryError>>;
+}
+
+export interface LaterChainedMembership {
+  membershipId: string;
+  saleId: string;
 }

@@ -7,6 +7,7 @@ import {
   RepositoryOperation,
 } from 'src/domain/errors/repository.error';
 import {
+  LaterChainedMembership,
   MembershipFilters,
   MembershipRepository,
 } from 'src/domain/repositories/membership.repository';
@@ -14,6 +15,7 @@ import {
   MembershipStatus,
   Prisma,
   Membership as PrismaMembership,
+  SaleStatus,
 } from 'src/generated/prisma/client';
 import { PrismaService } from 'src/prisma/prisma.service';
 import { UUID_PATTERN } from 'src/shared/constants';
@@ -313,6 +315,58 @@ export class PrismaMembershipRepository implements MembershipRepository {
     }
 
     return Result.ok(Number(affected));
+  }
+
+  async findLaterChained(params: {
+    customerId: string;
+    fromDate: Date;
+    excludeSaleId: string;
+  }): Promise<Result<LaterChainedMembership | null, RepositoryError>> {
+    // Validar antes de consultar: una sentencia fallida aborta la transacción.
+    const customerResult = this.validateId(
+      params.customerId,
+      'customerId',
+      'read',
+    );
+    if (customerResult.isFailure()) {
+      return Result.fail(customerResult.getError());
+    }
+    const saleResult = this.validateId(params.excludeSaleId, 'saleId', 'read');
+    if (saleResult.isFailure()) {
+      return Result.fail(saleResult.getError());
+    }
+    if (
+      !(params.fromDate instanceof Date) ||
+      Number.isNaN(params.fromDate.getTime())
+    ) {
+      return Result.fail(this.invalidDate('read'));
+    }
+
+    let record: { id: string; saleId: string } | null;
+
+    try {
+      record = await this._client.membership.findFirst({
+        where: {
+          customerId: customerResult.getValue(),
+          status: MembershipStatus.ACTIVE,
+          saleId: { not: saleResult.getValue() },
+          startDate: { gte: params.fromDate },
+          sale: { status: { not: SaleStatus.CANCELLED } },
+        },
+        orderBy: [{ startDate: 'asc' }, { id: 'asc' }],
+        select: { id: true, saleId: true },
+      });
+    } catch (error) {
+      return this.failure(error, 'Error buscando membresías posteriores', {
+        entity: MEMBERSHIP_ENTITY,
+        field: 'customerId',
+        operation: 'read',
+      });
+    }
+
+    return Result.ok<LaterChainedMembership | null, RepositoryError>(
+      record === null ? null : { membershipId: record.id, saleId: record.saleId },
+    );
   }
 
   // ==========================================================================

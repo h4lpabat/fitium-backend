@@ -13,6 +13,9 @@ function setup() {
     $queryRaw: jest.fn(async () => [{ id: CUSTOMER_ID }]),
     membership: {
       findMany: jest.fn(async () => []),
+      findFirst: jest.fn(
+        async (): Promise<{ id: string; saleId: string } | null> => null,
+      ),
       updateMany: jest.fn(async () => ({ count: 0 })),
       aggregate: jest.fn(async () => ({
         _max: { endDate: new Date('2026-12-01T00:00:00.000Z') },
@@ -148,6 +151,64 @@ describe('PrismaMembershipRepository', () => {
       },
       data: { status: 'CANCELLED' },
     });
+  });
+
+  it('findLaterChained: primera ACTIVE del cliente de otra venta no anulada con inicio >= fromDate', async () => {
+    const { client, repository } = setup();
+    const FROM = new Date('2026-12-01T00:00:00.000Z');
+    client.membership.findFirst.mockResolvedValueOnce({
+      id: '99999999-9999-4999-8999-999999999994',
+      saleId: '78888888-7777-4777-8777-777777777777',
+    });
+
+    const result = await repository.findLaterChained({
+      customerId: CUSTOMER_ID.toUpperCase(),
+      fromDate: FROM,
+      excludeSaleId: SALE_ID.toUpperCase(),
+    });
+
+    expect(result.getValue()).toEqual({
+      membershipId: '99999999-9999-4999-8999-999999999994',
+      saleId: '78888888-7777-4777-8777-777777777777',
+    });
+    expect(client.membership.findFirst).toHaveBeenCalledWith({
+      where: {
+        customerId: CUSTOMER_ID,
+        status: 'ACTIVE',
+        saleId: { not: SALE_ID },
+        startDate: { gte: FROM },
+        sale: { status: { not: 'CANCELLED' } },
+      },
+      orderBy: [{ startDate: 'asc' }, { id: 'asc' }],
+      select: { id: true, saleId: true },
+    });
+
+    client.membership.findFirst.mockResolvedValueOnce(null);
+    expect(
+      (
+        await repository.findLaterChained({
+          customerId: CUSTOMER_ID,
+          fromDate: FROM,
+          excludeSaleId: SALE_ID,
+        })
+      ).getValue(),
+    ).toBeNull();
+  });
+
+  it('findLaterChained valida ids y fecha antes de consultar', async () => {
+    const { client, repository } = setup();
+    const FROM = new Date('2026-12-01T00:00:00.000Z');
+
+    for (const params of [
+      { customerId: 'x', fromDate: FROM, excludeSaleId: SALE_ID },
+      { customerId: CUSTOMER_ID, fromDate: FROM, excludeSaleId: 'x' },
+      { customerId: CUSTOMER_ID, fromDate: new Date('x'), excludeSaleId: SALE_ID },
+    ]) {
+      expect(
+        (await repository.findLaterChained(params)).getError().code,
+      ).toBe('VALIDATION');
+    }
+    expect(client.membership.findFirst).not.toHaveBeenCalled();
   });
 
   it('cancelActiveBySaleId valida id y fecha antes de escribir', async () => {
