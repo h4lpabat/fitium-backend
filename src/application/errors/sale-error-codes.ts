@@ -45,6 +45,12 @@ export const SaleErrorCode = {
   ALREADY_CANCELLED: 'SALE_ALREADY_CANCELLED',
   /** Anulación: el motivo no cumple las reglas del dominio. */
   INVALID_CANCELLATION_REASON: 'SALE_INVALID_CANCELLATION_REASON',
+  /**
+   * Anulación: el cliente tiene una membresía ACTIVE de OTRA venta (no
+   * anulada) encadenada después de la de esta venta. Anularla dejaría un hueco
+   * sin cobertura; hay que anular primero la venta posterior.
+   */
+  HAS_LATER_MEMBERSHIP: 'SALE_HAS_LATER_MEMBERSHIP',
   /** Fallo inesperado anulando la venta. */
   CANCEL_FAILED: 'SALE_CANCEL_FAILED',
 } as const;

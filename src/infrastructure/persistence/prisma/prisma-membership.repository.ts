@@ -7,20 +7,43 @@ import {
   RepositoryOperation,
 } from 'src/domain/errors/repository.error';
 import {
+  LaterChainedMembership,
   MembershipFilters,
   MembershipRepository,
 } from 'src/domain/repositories/membership.repository';
 import {
+  PageRequest,
+  PageSlice,
+} from 'src/domain/repositories/pagination';
+import {
   MembershipStatus,
   Prisma,
   Membership as PrismaMembership,
+  SaleStatus,
 } from 'src/generated/prisma/client';
 import { PrismaService } from 'src/prisma/prisma.service';
 import { UUID_PATTERN } from 'src/shared/constants';
 import { Result } from 'src/shared/result';
+import { toPageArgs } from './page-args';
 import { mapPrismaError } from './prisma-error.mapper';
 
 const MEMBERSHIP_ENTITY = 'Membership';
+
+/** Orden de `findAll`: inicio más reciente primero; `id` desempata. */
+const MEMBERSHIP_ORDER: Prisma.MembershipOrderByWithRelationInput[] = [
+  { startDate: 'desc' },
+  { createdAt: 'desc' },
+  { id: 'desc' },
+];
+
+/**
+ * Orden de los listados paginados (`findPage`): creación más reciente
+ * primero, `id` desempata para que las páginas sean estables.
+ */
+const MEMBERSHIP_PAGE_ORDER: Prisma.MembershipOrderByWithRelationInput[] = [
+  { createdAt: 'desc' },
+  { id: 'desc' },
+];
 
 type IdField = 'id' | 'customerId' | 'saleId';
 
@@ -96,41 +119,18 @@ export class PrismaMembershipRepository implements MembershipRepository {
   async findAll(
     filters: MembershipFilters = {},
   ): Promise<Result<DomainMembership[], RepositoryError>> {
-    const where: Prisma.MembershipWhereInput = {};
-
-    if (filters.customerId !== undefined) {
-      const result = this.validateId(filters.customerId, 'customerId', 'read');
-      if (result.isFailure()) {
-        return Result.fail(result.getError());
-      }
-      where.customerId = result.getValue();
+    const whereResult = this.buildWhere(filters);
+    if (whereResult.isFailure()) {
+      return Result.fail(whereResult.getError());
     }
-
-    if (filters.saleId !== undefined) {
-      const result = this.validateId(filters.saleId, 'saleId', 'read');
-      if (result.isFailure()) {
-        return Result.fail(result.getError());
-      }
-      where.saleId = result.getValue();
-    }
-
-    if (filters.status !== undefined) {
-      const statusWhere = this.effectiveStatusWhere(
-        filters.status,
-        filters.today,
-      );
-      if (statusWhere.isFailure()) {
-        return Result.fail(statusWhere.getError());
-      }
-      Object.assign(where, statusWhere.getValue());
-    }
+    const where = whereResult.getValue();
 
     let records: PrismaMembership[];
 
     try {
       records = await this._client.membership.findMany({
         where,
-        orderBy: [{ startDate: 'desc' }, { createdAt: 'desc' }, { id: 'desc' }],
+        orderBy: MEMBERSHIP_ORDER,
       });
     } catch (error) {
       return this.failure(error, 'Error obteniendo las membresías', {
@@ -149,6 +149,51 @@ export class PrismaMembershipRepository implements MembershipRepository {
     }
 
     return Result.ok(memberships);
+  }
+
+  async findPage(
+    filters: MembershipFilters,
+    page: PageRequest,
+  ): Promise<Result<PageSlice<DomainMembership>, RepositoryError>> {
+    const pageArgs = toPageArgs(page, MEMBERSHIP_ENTITY);
+    if (pageArgs.isFailure()) {
+      return Result.fail(pageArgs.getError());
+    }
+    const whereResult = this.buildWhere(filters);
+    if (whereResult.isFailure()) {
+      return Result.fail(whereResult.getError());
+    }
+    const where = whereResult.getValue();
+
+    let total: number;
+    let records: PrismaMembership[];
+
+    try {
+      // En serie: dentro de la transacción del UoW el cliente no admite
+      // consultas en paralelo.
+      total = await this._client.membership.count({ where });
+      records = await this._client.membership.findMany({
+        where,
+        orderBy: MEMBERSHIP_PAGE_ORDER,
+        ...pageArgs.getValue(),
+      });
+    } catch (error) {
+      return this.failure(error, 'Error obteniendo las membresías', {
+        entity: MEMBERSHIP_ENTITY,
+        operation: 'read',
+      });
+    }
+
+    const items: DomainMembership[] = [];
+    for (const record of records) {
+      const mapped = this.toDomainResult(record, 'read');
+      if (mapped.isFailure()) {
+        return Result.fail(mapped.getError());
+      }
+      items.push(mapped.getValue());
+    }
+
+    return Result.ok({ items, total });
   }
 
   async expireOverdue(
@@ -176,12 +221,18 @@ export class PrismaMembershipRepository implements MembershipRepository {
       // esperar filas que otra transacción tenga bloqueadas (p. ej. otra
       // expiración concurrente): no hay espera ni ciclo de bloqueos posible.
       // `updated_at` se fija a mano porque @updatedAt solo lo mantiene el
-      // cliente de Prisma en sus propios update. Fecha como texto ISO con
-      // `::date` para que el driver no la convierta con la zona del servidor.
+      // cliente de Prisma en sus propios update. NO se usa NOW(): la columna
+      // es TIMESTAMP sin zona y NOW() se escribiría con el TimeZone de la
+      // sesión (p. ej. America/Bogota), mientras Prisma escribe en UTC. El
+      // instante va como parámetro: el adaptador pg lo serializa en UTC sin
+      // desfase y `::timestamp` evita que PostgreSQL lo reinterprete con la
+      // zona de la sesión. Fecha de corte como texto ISO con `::date` para
+      // que el driver no la convierta con la zona del servidor.
+      const now = new Date();
       affected = await this._client.$executeRaw`
         UPDATE "memberships"
         SET "status" = 'EXPIRED'::"membership_status",
-            "updated_at" = NOW()
+            "updated_at" = ${now}::timestamp
         WHERE "id" IN (
           SELECT "id"
           FROM "memberships"
@@ -315,9 +366,97 @@ export class PrismaMembershipRepository implements MembershipRepository {
     return Result.ok(Number(affected));
   }
 
+  async findLaterChained(params: {
+    customerId: string;
+    fromDate: Date;
+    excludeSaleId: string;
+  }): Promise<Result<LaterChainedMembership | null, RepositoryError>> {
+    // Validar antes de consultar: una sentencia fallida aborta la transacción.
+    const customerResult = this.validateId(
+      params.customerId,
+      'customerId',
+      'read',
+    );
+    if (customerResult.isFailure()) {
+      return Result.fail(customerResult.getError());
+    }
+    const saleResult = this.validateId(params.excludeSaleId, 'saleId', 'read');
+    if (saleResult.isFailure()) {
+      return Result.fail(saleResult.getError());
+    }
+    if (
+      !(params.fromDate instanceof Date) ||
+      Number.isNaN(params.fromDate.getTime())
+    ) {
+      return Result.fail(this.invalidDate('read'));
+    }
+
+    let record: { id: string; saleId: string } | null;
+
+    try {
+      record = await this._client.membership.findFirst({
+        where: {
+          customerId: customerResult.getValue(),
+          status: MembershipStatus.ACTIVE,
+          saleId: { not: saleResult.getValue() },
+          startDate: { gte: params.fromDate },
+          sale: { status: { not: SaleStatus.CANCELLED } },
+        },
+        orderBy: [{ startDate: 'asc' }, { id: 'asc' }],
+        select: { id: true, saleId: true },
+      });
+    } catch (error) {
+      return this.failure(error, 'Error buscando membresías posteriores', {
+        entity: MEMBERSHIP_ENTITY,
+        field: 'customerId',
+        operation: 'read',
+      });
+    }
+
+    return Result.ok<LaterChainedMembership | null, RepositoryError>(
+      record === null ? null : { membershipId: record.id, saleId: record.saleId },
+    );
+  }
+
   // ==========================================================================
   // Helpers
   // ==========================================================================
+
+  /** `where` común de `findAll` y `findPage`. Valida antes de consultar. */
+  private buildWhere(
+    filters: MembershipFilters,
+  ): Result<Prisma.MembershipWhereInput, RepositoryError> {
+    const where: Prisma.MembershipWhereInput = {};
+
+    if (filters.customerId !== undefined) {
+      const result = this.validateId(filters.customerId, 'customerId', 'read');
+      if (result.isFailure()) {
+        return Result.fail(result.getError());
+      }
+      where.customerId = result.getValue();
+    }
+
+    if (filters.saleId !== undefined) {
+      const result = this.validateId(filters.saleId, 'saleId', 'read');
+      if (result.isFailure()) {
+        return Result.fail(result.getError());
+      }
+      where.saleId = result.getValue();
+    }
+
+    if (filters.status !== undefined) {
+      const statusWhere = this.effectiveStatusWhere(
+        filters.status,
+        filters.today,
+      );
+      if (statusWhere.isFailure()) {
+        return Result.fail(statusWhere.getError());
+      }
+      Object.assign(where, statusWhere.getValue());
+    }
+
+    return Result.ok(where);
+  }
 
   private effectiveStatusWhere(
     status: MembershipStatusEnum,

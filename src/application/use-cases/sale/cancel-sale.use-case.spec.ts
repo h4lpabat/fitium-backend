@@ -34,6 +34,8 @@ const PRODUCT_B = 'bbbbbbbb-1111-4111-8111-111111111111';
 const PRODUCT_A = 'aaaaaaaa-1111-4111-8111-111111111111';
 const MEMBERSHIP_ACTIVE = '99999999-9999-4999-8999-999999999992';
 const MEMBERSHIP_EXPIRED = '99999999-9999-4999-8999-999999999993';
+const MEMBERSHIP_LATER = '99999999-9999-4999-8999-999999999994';
+const LATER_SALE_ID = '78888888-7777-4777-8777-777777777777';
 const PAYMENT_ID = '99999999-9999-4999-8999-999999999991';
 /** 2026-11-14 10:00 en Bogotá. */
 const NOW = new Date('2026-11-14T15:00:00.000Z');
@@ -84,10 +86,11 @@ function item(
     quantity: number;
     unitPrice: number;
   },
+  saleId: string = SALE_ID,
 ): SaleItem {
   return SaleItem.fromPersistence({
     id,
-    saleId: SALE_ID,
+    saleId,
     productId: line.productId ?? null,
     planId: line.planId ?? null,
     description: line.planId ? 'Mensual' : 'Producto',
@@ -103,13 +106,15 @@ function membership(
   id: string,
   status: MembershipStatusEnum,
   endDate: string,
+  saleId: string = SALE_ID,
+  startDate: string = '2026-11-01T00:00:00.000Z',
 ): Membership {
   return Membership.fromPersistence({
     id,
     customerId: CUSTOMER_ID,
     planId: PLAN_ID,
-    saleId: SALE_ID,
-    startDate: new Date('2026-11-01T00:00:00.000Z'),
+    saleId,
+    startDate: new Date(startDate),
     endDate: new Date(endDate),
     status,
     createdAt: NOW,
@@ -259,6 +264,30 @@ function makeRepos(holder: { db: Db; failMovementAt?: number }) {
       }),
       findAll: jest.fn(async (filters: { saleId?: string }) =>
         ok(holder.db.memberships.filter((m) => m.saleId === filters.saleId)),
+      ),
+      findLaterChained: jest.fn(
+        async (params: {
+          customerId: string;
+          fromDate: Date;
+          excludeSaleId: string;
+        }) => {
+          const later = holder.db.memberships
+            .filter(
+              (m) =>
+                m.customerId === params.customerId &&
+                m.status === MembershipStatusEnum.ACTIVE &&
+                m.saleId !== params.excludeSaleId &&
+                holder.db.sales[m.saleId]?.status !==
+                  SaleStatusEnum.CANCELLED &&
+                m.startDate.getTime() >= params.fromDate.getTime(),
+            )
+            .sort((a, b) => a.startDate.getTime() - b.startDate.getTime())[0];
+          return ok(
+            later === undefined
+              ? null
+              : { membershipId: later.id as string, saleId: later.saleId },
+          );
+        },
       ),
     },
   };
@@ -672,6 +701,166 @@ describe('CancelSaleUseCase', () => {
     expect(holder.db.movements).toHaveLength(0);
     expect(holder.db.sales[SALE_ID].status).toBe(SaleStatusEnum.PAID);
     expect(holder.db.memberships[0].status).toBe(MembershipStatusEnum.ACTIVE);
+  });
+
+  describe('plan posterior encadenado de otra venta (I1)', () => {
+    /**
+     * S1 (SALE_ID) creó M1 [11-01, 12-01). S2 (LATER_SALE_ID) renovó después
+     * y creó M2 [12-01, 01-01), encadenada a M1. Anular S1 dejaría al cliente
+     * sin cobertura hasta el 12-01 aunque pagó S2.
+     */
+    function withLaterSale(db: Db, laterStatus = SaleStatusEnum.PAID) {
+      db.sales[LATER_SALE_ID] = makeSale({
+        id: LATER_SALE_ID,
+        status: laterStatus,
+        ...(laterStatus === SaleStatusEnum.CANCELLED
+          ? {
+              cancelledAt: NOW,
+              cancelledById: SELLER_ID,
+              cancellationReason: 'Anulada antes',
+            }
+          : {}),
+      });
+      db.items.push(
+        item(
+          '33333333-3333-4333-8333-333333333334',
+          { planId: PLAN_ID, quantity: 1, unitPrice: 80_000 },
+          LATER_SALE_ID,
+        ),
+      );
+      db.memberships.push(
+        membership(
+          MEMBERSHIP_LATER,
+          laterStatus === SaleStatusEnum.CANCELLED
+            ? MembershipStatusEnum.CANCELLED
+            : MembershipStatusEnum.ACTIVE,
+          '2027-01-01T00:00:00.000Z',
+          LATER_SALE_ID,
+          '2026-12-01T00:00:00.000Z',
+        ),
+      );
+    }
+
+    it('rechaza con 409 SALE_HAS_LATER_MEMBERSHIP (con la venta posterior) sin escribir nada', async () => {
+      const { holder, repos, useCase } = setup((db) => withLaterSale(db));
+
+      const result = await useCase.execute(CANCELLER_ID, SALE_ID, {
+        reason: REASON,
+      });
+
+      expect(result.isFailure()).toBe(true);
+      const error = result.getError();
+      expect(error.kind).toBe('CONFLICT');
+      expect(error.code).toBe('SALE_HAS_LATER_MEMBERSHIP');
+      expect(error.message).toBe(
+        'El cliente tiene un plan posterior comprado después de este. Anula primero esa venta.',
+      );
+      expect(error.details).toMatchObject({
+        saleId: SALE_ID,
+        laterSaleId: LATER_SALE_ID,
+      });
+      expectNoWrites(repos);
+      expect(holder.db.sales[SALE_ID].status).toBe(SaleStatusEnum.PAID);
+      expect(holder.db.memberships[0].status).toBe(
+        MembershipStatusEnum.ACTIVE,
+      );
+    });
+
+    it('la comprobación va DESPUÉS del bloqueo del cliente y antes de cualquier escritura', async () => {
+      const { repos, useCase } = setup((db) => withLaterSale(db));
+
+      await useCase.execute(CANCELLER_ID, SALE_ID, { reason: REASON });
+
+      expect(repos.membershipRepository.findLaterChained).toHaveBeenCalledWith(
+        {
+          customerId: CUSTOMER_ID,
+          fromDate: new Date('2026-12-01T00:00:00.000Z'),
+          excludeSaleId: SALE_ID,
+        },
+      );
+      expect(
+        repos.membershipRepository.lockCustomer.mock.invocationCallOrder[0],
+      ).toBeLessThan(
+        repos.membershipRepository.findLaterChained.mock
+          .invocationCallOrder[0],
+      );
+    });
+
+    it('permite anular si la venta posterior ya está anulada', async () => {
+      const { holder, useCase } = setup((db) =>
+        withLaterSale(db, SaleStatusEnum.CANCELLED),
+      );
+
+      const result = await useCase.execute(CANCELLER_ID, SALE_ID, {
+        reason: REASON,
+      });
+
+      expect(result.isSuccess()).toBe(true);
+      expect(holder.db.sales[SALE_ID].status).toBe(SaleStatusEnum.CANCELLED);
+    });
+
+    it('secuencia: anular primero la venta posterior y luego la anterior funciona', async () => {
+      const { holder, useCase } = setup((db) => withLaterSale(db));
+
+      const first = await useCase.execute(CANCELLER_ID, SALE_ID, {
+        reason: REASON,
+      });
+      expect(first.getError().code).toBe('SALE_HAS_LATER_MEMBERSHIP');
+
+      const later = await useCase.execute(CANCELLER_ID, LATER_SALE_ID, {
+        reason: REASON,
+      });
+      expect(later.isSuccess()).toBe(true);
+
+      const again = await useCase.execute(CANCELLER_ID, SALE_ID, {
+        reason: REASON,
+      });
+      expect(again.isSuccess()).toBe(true);
+      expect(holder.db.sales[SALE_ID].status).toBe(SaleStatusEnum.CANCELLED);
+      expect(
+        holder.db.memberships.map((m) => [m.id, m.status]),
+      ).toEqual([
+        [MEMBERSHIP_ACTIVE, MembershipStatusEnum.CANCELLED],
+        [MEMBERSHIP_LATER, MembershipStatusEnum.CANCELLED],
+      ]);
+    });
+
+    it('si la membresía de esta venta ya venció, no se comprueba nada (no deja hueco)', async () => {
+      const { repos, useCase } = setup((db) => {
+        db.memberships = [
+          membership(
+            MEMBERSHIP_EXPIRED,
+            MembershipStatusEnum.EXPIRED,
+            '2026-11-10T00:00:00.000Z',
+          ),
+        ];
+        withLaterSale(db);
+      });
+
+      const result = await useCase.execute(CANCELLER_ID, SALE_ID, {
+        reason: REASON,
+      });
+
+      expect(result.isSuccess()).toBe(true);
+      expect(repos.membershipRepository.findLaterChained).not.toHaveBeenCalled();
+    });
+
+    it('venta solo de productos: no se comprueba ningún plan posterior', async () => {
+      const { repos, useCase } = setup((db) => {
+        withLaterSale(db);
+        db.items = db.items.filter(
+          (i) => i.saleId === SALE_ID && i.productId !== null,
+        );
+        db.memberships = db.memberships.filter((m) => m.saleId !== SALE_ID);
+      });
+
+      const result = await useCase.execute(CANCELLER_ID, SALE_ID, {
+        reason: REASON,
+      });
+
+      expect(result.isSuccess()).toBe(true);
+      expect(repos.membershipRepository.findLaterChained).not.toHaveBeenCalled();
+    });
   });
 
   it('error inesperado (no ApplicationError) -> 500 SALE_CANCEL_FAILED', async () => {

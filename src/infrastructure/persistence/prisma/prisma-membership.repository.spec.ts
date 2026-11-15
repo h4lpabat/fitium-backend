@@ -13,6 +13,10 @@ function setup() {
     $queryRaw: jest.fn(async () => [{ id: CUSTOMER_ID }]),
     membership: {
       findMany: jest.fn(async () => []),
+      count: jest.fn(async () => 0),
+      findFirst: jest.fn(
+        async (): Promise<{ id: string; saleId: string } | null> => null,
+      ),
       updateMany: jest.fn(async () => ({ count: 0 })),
       aggregate: jest.fn(async () => ({
         _max: { endDate: new Date('2026-12-01T00:00:00.000Z') },
@@ -46,7 +50,23 @@ describe('PrismaMembershipRepository', () => {
     expect(text).toContain(`"status" = 'ACTIVE'`);
     expect(text).toContain('"end_date" <= ?::date');
     expect(text).toContain('FOR UPDATE SKIP LOCKED');
-    expect(values[0]).toBe('2026-11-14');
+    expect(values[1]).toBe('2026-11-14');
+  });
+
+  it('expireOverdue fija updated_at con el instante actual como parámetro (UTC, como Prisma), no con NOW()', async () => {
+    jest.useFakeTimers({ now: new Date('2026-11-15T02:30:00.000Z') });
+    try {
+      const { client, repository } = setup();
+
+      await repository.expireOverdue(TODAY);
+
+      const { text, values } = sqlOf(client.$executeRaw.mock.calls[0]);
+      expect(text).not.toContain('NOW()');
+      expect(text).toContain('"updated_at" = ?::timestamp');
+      expect(values[0]).toEqual(new Date('2026-11-15T02:30:00.000Z'));
+    } finally {
+      jest.useRealTimers();
+    }
   });
 
   it('expireOverdue por cliente añade el filtro parametrizado', async () => {
@@ -55,7 +75,7 @@ describe('PrismaMembershipRepository', () => {
     await repository.expireOverdue(TODAY, CUSTOMER_ID.toUpperCase());
 
     const { values } = sqlOf(client.$executeRaw.mock.calls[0]);
-    const filter = values[1] as Prisma.Sql;
+    const filter = values[2] as Prisma.Sql;
     expect(filter.sql).toContain('"customer_id" = ');
     expect(filter.values).toEqual([CUSTOMER_ID]);
   });
@@ -129,6 +149,51 @@ describe('PrismaMembershipRepository', () => {
     ]);
   });
 
+  it('findPage: count + findMany con el mismo where (estado efectivo), orden estable y skip/take', async () => {
+    const { client, repository } = setup();
+    client.membership.count.mockResolvedValueOnce(73);
+
+    const result = await repository.findPage(
+      {
+        customerId: CUSTOMER_ID.toUpperCase(),
+        status: MembershipStatusEnum.ACTIVE,
+        today: TODAY,
+      },
+      { page: 2, pageSize: 50 },
+    );
+
+    const where = {
+      customerId: CUSTOMER_ID,
+      status: 'ACTIVE',
+      endDate: { gt: TODAY },
+    };
+    expect(client.membership.count).toHaveBeenCalledWith({ where });
+    expect(client.membership.findMany).toHaveBeenCalledWith({
+      where,
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+      skip: 50,
+      take: 50,
+    });
+    expect(result.getValue()).toEqual({ items: [], total: 73 });
+  });
+
+  it('findPage: página o tamaño inválidos -> VALIDATION sin consultar', async () => {
+    const { client, repository } = setup();
+
+    for (const page of [
+      { page: 0, pageSize: 10 },
+      { page: 1, pageSize: 0 },
+      { page: 1, pageSize: 101 },
+      { page: 2.5, pageSize: 10 },
+    ]) {
+      expect((await repository.findPage({}, page)).getError().code).toBe(
+        'VALIDATION',
+      );
+    }
+    expect(client.membership.count).not.toHaveBeenCalled();
+    expect(client.membership.findMany).not.toHaveBeenCalled();
+  });
+
   it('cancelActiveBySaleId: un solo updateMany solo sobre ACTIVE vigentes de la venta', async () => {
     const { client, repository } = setup();
     client.membership.updateMany.mockResolvedValueOnce({ count: 1 });
@@ -148,6 +213,64 @@ describe('PrismaMembershipRepository', () => {
       },
       data: { status: 'CANCELLED' },
     });
+  });
+
+  it('findLaterChained: primera ACTIVE del cliente de otra venta no anulada con inicio >= fromDate', async () => {
+    const { client, repository } = setup();
+    const FROM = new Date('2026-12-01T00:00:00.000Z');
+    client.membership.findFirst.mockResolvedValueOnce({
+      id: '99999999-9999-4999-8999-999999999994',
+      saleId: '78888888-7777-4777-8777-777777777777',
+    });
+
+    const result = await repository.findLaterChained({
+      customerId: CUSTOMER_ID.toUpperCase(),
+      fromDate: FROM,
+      excludeSaleId: SALE_ID.toUpperCase(),
+    });
+
+    expect(result.getValue()).toEqual({
+      membershipId: '99999999-9999-4999-8999-999999999994',
+      saleId: '78888888-7777-4777-8777-777777777777',
+    });
+    expect(client.membership.findFirst).toHaveBeenCalledWith({
+      where: {
+        customerId: CUSTOMER_ID,
+        status: 'ACTIVE',
+        saleId: { not: SALE_ID },
+        startDate: { gte: FROM },
+        sale: { status: { not: 'CANCELLED' } },
+      },
+      orderBy: [{ startDate: 'asc' }, { id: 'asc' }],
+      select: { id: true, saleId: true },
+    });
+
+    client.membership.findFirst.mockResolvedValueOnce(null);
+    expect(
+      (
+        await repository.findLaterChained({
+          customerId: CUSTOMER_ID,
+          fromDate: FROM,
+          excludeSaleId: SALE_ID,
+        })
+      ).getValue(),
+    ).toBeNull();
+  });
+
+  it('findLaterChained valida ids y fecha antes de consultar', async () => {
+    const { client, repository } = setup();
+    const FROM = new Date('2026-12-01T00:00:00.000Z');
+
+    for (const params of [
+      { customerId: 'x', fromDate: FROM, excludeSaleId: SALE_ID },
+      { customerId: CUSTOMER_ID, fromDate: FROM, excludeSaleId: 'x' },
+      { customerId: CUSTOMER_ID, fromDate: new Date('x'), excludeSaleId: SALE_ID },
+    ]) {
+      expect(
+        (await repository.findLaterChained(params)).getError().code,
+      ).toBe('VALIDATION');
+    }
+    expect(client.membership.findFirst).not.toHaveBeenCalled();
   });
 
   it('cancelActiveBySaleId valida id y fecha antes de escribir', async () => {

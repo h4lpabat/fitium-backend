@@ -7,7 +7,7 @@ import {
 } from '../shared/bogota-date-filter';
 
 export const FindAllInventoryMovementsSchema = z
-  .object({
+  .strictObject({
     productId: z
       .uuid({ message: 'El ID del producto debe ser un UUID' })
       .optional(),

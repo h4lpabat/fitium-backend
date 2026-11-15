@@ -6,7 +6,7 @@ import {
 } from '../shared/bogota-date-filter';
 
 export const FindAllPaymentsSchema = z
-  .object({
+  .strictObject({
     cashRegisterId: z
       .uuid({ message: 'El ID de la caja debe ser un UUID' })
       .optional(),

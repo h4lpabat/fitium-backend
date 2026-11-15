@@ -2,6 +2,7 @@ import { Result } from 'src/shared/result';
 import { Membership } from '../entities/membership.entity';
 import { MembershipStatusEnum } from '../enums/membership-status.enum';
 import { RepositoryError } from '../errors/repository.error';
+import { PageRequest, PageSlice } from './pagination';
 
 export interface MembershipFilters {
   customerId?: string;
@@ -33,6 +34,18 @@ export interface MembershipRepository {
   findAll(
     filters?: MembershipFilters,
   ): Promise<Result<Membership[], RepositoryError>>;
+
+  /**
+   * Una página con los mismos filtros que `findAll`, ordenada por
+   * `createdAt` desc, `id` desc (estable), y el total que cumple los filtros.
+   * `count` y `findMany` son dos sentencias: en READ COMMITTED cada una ve
+   * su propia instantánea, así que `total` puede desfasarse si se confirma
+   * una fila entre ambas (aceptable para un listado).
+   */
+  findPage(
+    filters: MembershipFilters,
+    page: PageRequest,
+  ): Promise<Result<PageSlice<Membership>, RepositoryError>>;
 
   /**
    * Marca EXPIRED, en UN solo `UPDATE`, las membresías `ACTIVE` con
@@ -76,4 +89,23 @@ export interface MembershipRepository {
     saleId: string,
     today: Date,
   ): Promise<Result<number, RepositoryError>>;
+
+  /**
+   * Primera membresía (`startDate` asc, `id` asc) del cliente que esté
+   * `ACTIVE`, pertenezca a OTRA venta (`saleId != excludeSaleId`) no anulada y
+   * empiece en `fromDate` o después: una renovación encadenada detrás de una
+   * membresía de `excludeSaleId` que termina en `fromDate`. `null` si no hay.
+   * Para que sea fiable frente a ventas de plan simultáneas debe llamarse
+   * DESPUÉS de `lockCustomer` en la misma transacción.
+   */
+  findLaterChained(params: {
+    customerId: string;
+    fromDate: Date;
+    excludeSaleId: string;
+  }): Promise<Result<LaterChainedMembership | null, RepositoryError>>;
+}
+
+export interface LaterChainedMembership {
+  membershipId: string;
+  saleId: string;
 }

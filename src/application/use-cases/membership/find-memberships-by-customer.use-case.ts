@@ -2,6 +2,11 @@ import { ApplicationError } from 'src/application/errors/application.error';
 import { fromRepositoryError } from 'src/application/errors/error.mapper';
 import { MembershipErrorCode } from 'src/application/errors/membership-error-codes';
 import { MembershipMapper } from 'src/application/mappers/membership.mapper';
+import {
+  PageInput,
+  PageOutput,
+  resolvePage,
+} from 'src/application/shared/page';
 import { UnitOfWork } from 'src/application/shared/unit-of-work';
 import { bogotaToday } from 'src/shared/bogota-date';
 import { Result } from 'src/shared/result';
@@ -9,7 +14,7 @@ import { MembershipOutput } from './dtos/membership.output';
 import { toMembershipQueryResult } from './membership-query-result';
 
 /**
- * Historial de membresías de un cliente (más reciente primero). Si el cliente
+ * Historial de membresías de un cliente, paginado (más reciente primero). Si el cliente
  * no existe devuelve NOT_FOUND en lugar de una lista vacía. Antes de leer
  * marca EXPIRED las vencidas de ese cliente.
  */
@@ -21,8 +26,10 @@ export class FindMembershipsByCustomerUseCase {
 
   async execute(
     customerId: string,
-  ): Promise<Result<MembershipOutput[], ApplicationError>> {
+    input: PageInput = {},
+  ): Promise<Result<PageOutput<MembershipOutput>, ApplicationError>> {
     const today = bogotaToday(this.clock());
+    const { page, pageSize } = resolvePage(input);
 
     const transactionResult = await this.unitOfWork.execute(
       async ({ customerRepository, membershipRepository }) => {
@@ -50,18 +57,23 @@ export class FindMembershipsByCustomerUseCase {
           throw fromRepositoryError(expireResult.getError());
         }
 
-        const membershipsResult = await membershipRepository.findAll({
-          customerId: customer.id,
-        });
+        const membershipsResult = await membershipRepository.findPage(
+          { customerId: customer.id },
+          { page, pageSize },
+        );
         if (membershipsResult.isFailure()) {
           throw fromRepositoryError(membershipsResult.getError());
         }
+        const { items, total } = membershipsResult.getValue();
 
-        return membershipsResult
-          .getValue()
-          .map((membership) =>
+        return {
+          items: items.map((membership) =>
             MembershipMapper.toResponseDTO(membership, today),
-          );
+          ),
+          page,
+          pageSize,
+          total,
+        };
       },
     );
 

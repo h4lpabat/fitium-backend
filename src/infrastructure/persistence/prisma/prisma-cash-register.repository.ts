@@ -337,21 +337,33 @@ export class PrismaCashRegisterRepository implements CashRegisterRepository {
     }>;
 
     try {
-      // Dos agregaciones en la BD (sin traer filas). Lecturas simples: para
-      // un resumen informativo no hace falta transacción.
-      [paymentGroups, saleGroups] = await Promise.all([
-        this._prismaService.payment.groupBy({
-          by: ['method'],
-          _sum: { amount: true },
-          where: this.registerPaymentsWhere(id),
-        }),
-        this._prismaService.sale.groupBy({
-          by: ['status'],
-          _count: { _all: true },
-          _sum: { pendingBalance: true },
-          where: { cashRegisterId: id },
-        }),
-      ]);
+      // Dos agregaciones en la BD (sin traer filas) dentro de UNA transacción
+      // REPEATABLE READ de solo lectura: ambas ven la misma instantánea, así
+      // una venta confirmada entre las dos no aparece en una y no en la otra.
+      // En serie: un cliente de transacción interactiva no admite consultas
+      // en paralelo. Debe llamarse con el cliente raíz (no dentro de otra
+      // transacción del UoW).
+      [paymentGroups, saleGroups] = await this._prismaService.$transaction(
+        async (tx) => {
+          // Prisma no tiene opción "read only": se fija en la propia
+          // transacción (PostgreSQL permite pasar a READ ONLY en cualquier
+          // momento antes de escribir).
+          await tx.$executeRaw`SET TRANSACTION READ ONLY`;
+          const payments = await tx.payment.groupBy({
+            by: ['method'],
+            _sum: { amount: true },
+            where: this.registerPaymentsWhere(id),
+          });
+          const sales = await tx.sale.groupBy({
+            by: ['status'],
+            _count: { _all: true },
+            _sum: { pendingBalance: true },
+            where: { cashRegisterId: id },
+          });
+          return [payments, sales] as const;
+        },
+        { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead },
+      );
     } catch (error) {
       return this.failure(error, 'Error calculando el resumen de la caja', {
         entity: CASH_REGISTER_ENTITY,

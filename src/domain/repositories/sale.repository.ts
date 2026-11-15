@@ -6,6 +6,7 @@ import {
   SaleStatusEnum,
 } from '../entities/sale.entity';
 import { RepositoryError } from '../errors/repository.error';
+import { PageRequest, PageSlice } from './pagination';
 
 export interface SaleFilters {
   cashRegisterId?: string;
@@ -67,4 +68,16 @@ export interface SaleRepository {
   update(sale: Sale): Promise<Result<Sale, RepositoryError>>;
   findById(saleId: string): Promise<Result<Sale | null, RepositoryError>>;
   findAll(filters?: SaleFilters): Promise<Result<Sale[], RepositoryError>>;
+
+  /**
+   * Una página de ventas que cumplen los filtros (`createdAt` desc, `id`
+   * desc: orden estable) y el total. `count` y `findMany` son dos
+   * sentencias: en READ COMMITTED cada una ve su propia instantánea, así que
+   * `total` puede desfasarse si se confirma una venta entre ambas (aceptable
+   * para un listado).
+   */
+  findPage(
+    filters: SaleFilters,
+    page: PageRequest,
+  ): Promise<Result<PageSlice<Sale>, RepositoryError>>;
 }
