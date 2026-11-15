@@ -170,7 +170,7 @@ describe('PrismaMembershipRepository', () => {
     expect(client.membership.count).toHaveBeenCalledWith({ where });
     expect(client.membership.findMany).toHaveBeenCalledWith({
       where,
-      orderBy: [{ startDate: 'desc' }, { createdAt: 'desc' }, { id: 'desc' }],
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
       skip: 50,
       take: 50,
     });

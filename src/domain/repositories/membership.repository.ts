@@ -36,8 +36,11 @@ export interface MembershipRepository {
   ): Promise<Result<Membership[], RepositoryError>>;
 
   /**
-   * Una página de `findAll` (mismo orden: `startDate` desc, `createdAt`
-   * desc, `id` desc, estable) y el total que cumple los filtros.
+   * Una página con los mismos filtros que `findAll`, ordenada por
+   * `createdAt` desc, `id` desc (estable), y el total que cumple los filtros.
+   * `count` y `findMany` son dos sentencias: en READ COMMITTED cada una ve
+   * su propia instantánea, así que `total` puede desfasarse si se confirma
+   * una fila entre ambas (aceptable para un listado).
    */
   findPage(
     filters: MembershipFilters,

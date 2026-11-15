@@ -29,9 +29,18 @@ import { mapPrismaError } from './prisma-error.mapper';
 
 const MEMBERSHIP_ENTITY = 'Membership';
 
-/** Más reciente primero; `id` desempata para que la paginación sea estable. */
+/** Orden de `findAll`: inicio más reciente primero; `id` desempata. */
 const MEMBERSHIP_ORDER: Prisma.MembershipOrderByWithRelationInput[] = [
   { startDate: 'desc' },
+  { createdAt: 'desc' },
+  { id: 'desc' },
+];
+
+/**
+ * Orden de los listados paginados (`findPage`): creación más reciente
+ * primero, `id` desempata para que las páginas sean estables.
+ */
+const MEMBERSHIP_PAGE_ORDER: Prisma.MembershipOrderByWithRelationInput[] = [
   { createdAt: 'desc' },
   { id: 'desc' },
 ];
@@ -165,7 +174,7 @@ export class PrismaMembershipRepository implements MembershipRepository {
       total = await this._client.membership.count({ where });
       records = await this._client.membership.findMany({
         where,
-        orderBy: MEMBERSHIP_ORDER,
+        orderBy: MEMBERSHIP_PAGE_ORDER,
         ...pageArgs.getValue(),
       });
     } catch (error) {

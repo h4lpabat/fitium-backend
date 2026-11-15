@@ -71,8 +71,10 @@ export interface SaleRepository {
 
   /**
    * Una página de ventas que cumplen los filtros (`createdAt` desc, `id`
-   * desc: orden estable) y el total. Llamar dentro de una transacción para
-   * que `items` y `total` salgan de la misma lectura.
+   * desc: orden estable) y el total. `count` y `findMany` son dos
+   * sentencias: en READ COMMITTED cada una ve su propia instantánea, así que
+   * `total` puede desfasarse si se confirma una venta entre ambas (aceptable
+   * para un listado).
    */
   findPage(
     filters: SaleFilters,

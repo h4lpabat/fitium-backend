@@ -92,4 +92,33 @@ describe('SaleController: anulación', () => {
     expect(invalidHttp.status).toBe(400);
     expect(invalidHttp.body.code).toBe('SALE_INVALID_CANCELLATION_REASON');
   });
+
+  it('plan posterior encadenado -> 409 SALE_HAS_LATER_MEMBERSHIP con la venta posterior en details', async () => {
+    const LATER_SALE_ID = '78888888-7777-4777-8777-777777777777';
+    const controller = controllerWith(
+      jest.fn(async () =>
+        Result.fail(
+          ApplicationError.conflict(
+            'El cliente tiene un plan posterior comprado después de este. Anula primero esa venta.',
+            SaleErrorCode.HAS_LATER_MEMBERSHIP,
+            { saleId: SALE_ID, laterSaleId: LATER_SALE_ID },
+          ),
+        ),
+      ),
+    );
+
+    const http = await httpOf(
+      controller.cancel(USER_ID, SALE_ID, { reason: 'Cliente desistió' }),
+    );
+
+    expect(http.status).toBe(409);
+    expect(http.body.code).toBe('SALE_HAS_LATER_MEMBERSHIP');
+    expect(http.body.message).toBe(
+      'El cliente tiene un plan posterior comprado después de este. Anula primero esa venta.',
+    );
+    expect(
+      (http.body as unknown as { details: { laterSaleId: string } }).details
+        .laterSaleId,
+    ).toBe(LATER_SALE_ID);
+  });
 });
