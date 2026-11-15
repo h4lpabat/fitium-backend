@@ -35,6 +35,12 @@ describe('FindAllMembershipsSchema', () => {
     ).toBe(false);
   });
 
+  it('parámetros desconocidos -> inválido (400)', () => {
+    for (const query of [{ state: 'ACTIVE' }, { saleId: CUSTOMER_ID }]) {
+      expect(FindAllMembershipsSchema.safeParse(query).success).toBe(false);
+    }
+  });
+
   it('rechaza page < 1 y pageSize fuera de 1..100', () => {
     for (const query of [{ page: '0' }, { pageSize: '0' }, { pageSize: '101' }]) {
       expect(FindAllMembershipsSchema.safeParse(query).success).toBe(false);

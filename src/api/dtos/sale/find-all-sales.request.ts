@@ -12,7 +12,7 @@ import { paginationFields } from '../shared/pagination';
 
 /** `GET /sales`: filtros opcionales del listado de ventas, paginado. */
 export const FindAllSalesSchema = z
-  .object({
+  .strictObject({
     cashRegisterId: z
       .uuid({ message: 'El ID de la caja debe ser un UUID' })
       .optional(),

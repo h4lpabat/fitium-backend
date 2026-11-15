@@ -7,7 +7,7 @@ import { paginationFields } from '../shared/pagination';
  * EFECTIVO de hoy (Bogotá): una membresía ACTIVE ya vencida cuenta como
  * EXPIRED.
  */
-export const FindAllMembershipsSchema = z.object({
+export const FindAllMembershipsSchema = z.strictObject({
   customerId: z
     .uuid({ message: 'El ID del cliente debe ser un UUID' })
     .optional(),

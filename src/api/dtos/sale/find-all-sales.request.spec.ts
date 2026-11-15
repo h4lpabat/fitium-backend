@@ -26,6 +26,13 @@ describe('FindAllSalesSchema', () => {
     });
   });
 
+  it('parámetros desconocidos -> inválido (400), no se ignoran en silencio', () => {
+    // `type` es el nombre interno del filtro; el parámetro HTTP es `paymentType`.
+    for (const query of [{ type: 'CASH' }, { from: '2026-11-01' }]) {
+      expect(FindAllSalesSchema.safeParse(query).success).toBe(false);
+    }
+  });
+
   it('sin filtros es válido: página 1 de 50 por defecto', () => {
     expect(FindAllSalesSchema.parse({})).toEqual({ page: 1, pageSize: 50 });
   });
