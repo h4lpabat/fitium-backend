@@ -13,6 +13,7 @@ import { PrismaInventoryMovementRepository } from './prisma-inventory-movement.r
 import { PrismaUserRepository } from './prisma-user.repository';
 import { PrismaSaleRepository } from './prisma-sale.repository';
 import { PrismaCashRegisterRepository } from './prisma-cash-register.repository';
+import { PrismaPaymentRepository } from './prisma-payment.repository';
 import { ApplicationError } from 'src/application/errors/application.error';
 import {
   fromDomainError,
@@ -33,6 +34,7 @@ export class PrismaUnitOfWork extends UnitOfWork {
     private readonly prismaInventoryMovementRepository: PrismaInventoryMovementRepository,
     private readonly prismaSaleRepository: PrismaSaleRepository,
     private readonly prismaCashRegisterRepository: PrismaCashRegisterRepository,
+    private readonly prismaPaymentRepository: PrismaPaymentRepository,
   ) {
     super();
   }
@@ -55,6 +57,7 @@ export class PrismaUnitOfWork extends UnitOfWork {
             saleRepository: this.prismaSaleRepository.withTransaction(tx),
             cashRegisterRepository:
               this.prismaCashRegisterRepository.withTransaction(tx),
+            paymentRepository: this.prismaPaymentRepository.withTransaction(tx),
           };
 
           return await work(repos);

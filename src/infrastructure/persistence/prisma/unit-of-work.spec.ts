@@ -54,6 +54,7 @@ function setup(options: { transactionRejects?: unknown } = {}) {
     bind({}) as never,
     bind({}) as never,
     bind({}) as never,
+    bind({}) as never,
   );
 
   return { unitOfWork, repos };

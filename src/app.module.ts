@@ -12,6 +12,7 @@ import { JwtAuthGuard } from './api/guards/jwt-auth.guard';
 import { ProductModule } from './api/modules/product.module';
 import { InventoryMovementModule } from './api/modules/inventory-movement.module';
 import { SaleModule } from './api/modules/sale.module';
+import { PaymentModule } from './api/modules/payment.module';
 
 @Module({
   imports: [
@@ -27,6 +28,7 @@ import { SaleModule } from './api/modules/sale.module';
     UserModule,
     InventoryMovementModule,
     SaleModule,
+    PaymentModule,
   ],
   providers: [
     {
