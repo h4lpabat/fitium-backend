@@ -9,6 +9,7 @@ import { PrismaProductRepository } from 'src/infrastructure/persistence/prisma/p
 import { PrismaInventoryMovementRepository } from 'src/infrastructure/persistence/prisma/prisma-inventory-movement.repository';
 import { PrismaSaleRepository } from 'src/infrastructure/persistence/prisma/prisma-sale.repository';
 import { PrismaCashRegisterRepository } from 'src/infrastructure/persistence/prisma/prisma-cash-register.repository';
+import { PrismaPaymentRepository } from 'src/infrastructure/persistence/prisma/prisma-payment.repository';
 
 @Global()
 @Module({
@@ -21,6 +22,7 @@ import { PrismaCashRegisterRepository } from 'src/infrastructure/persistence/pri
     PrismaInventoryMovementRepository,
     PrismaSaleRepository,
     PrismaCashRegisterRepository,
+    PrismaPaymentRepository,
     {
       provide: UnitOfWork,
       useClass: PrismaUnitOfWork,
@@ -36,6 +38,7 @@ import { PrismaCashRegisterRepository } from 'src/infrastructure/persistence/pri
     PrismaInventoryMovementRepository,
     PrismaSaleRepository,
     PrismaCashRegisterRepository,
+    PrismaPaymentRepository,
   ],
 })
 export class PrismaModule {}
