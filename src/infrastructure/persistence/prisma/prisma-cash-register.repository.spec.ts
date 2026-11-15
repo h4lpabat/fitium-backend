@@ -8,7 +8,8 @@ function setup() {
   const prisma = {
     $queryRaw: jest.fn(),
     cashRegister: { updateMany: jest.fn(), update: jest.fn() },
-    payment: { aggregate: jest.fn() },
+    payment: { aggregate: jest.fn(), groupBy: jest.fn() },
+    sale: { groupBy: jest.fn() },
   };
 
   return {
@@ -128,6 +129,87 @@ describe('PrismaCashRegisterRepository (venta / cierre)', () => {
       const result = await repository.sumCashPayments(CASH_ID);
 
       expect(result.getValue()).toBe(0);
+    });
+  });
+
+  describe('getSummaryTotals', () => {
+    it('agrupa en BD pagos por método (mismo filtro que sumCashPayments) y ventas por estado', async () => {
+      const { repository, prisma } = setup();
+      prisma.payment.groupBy.mockResolvedValue([
+        { method: 'CASH', _sum: { amount: 120_000 } },
+        { method: 'TRANSFER', _sum: { amount: 50_000 } },
+      ]);
+      prisma.sale.groupBy.mockResolvedValue([
+        { status: 'PAID', _count: { _all: 3 }, _sum: { pendingBalance: 0 } },
+        {
+          status: 'PENDING',
+          _count: { _all: 2 },
+          _sum: { pendingBalance: 70_000 },
+        },
+        {
+          status: 'CANCELLED',
+          _count: { _all: 1 },
+          _sum: { pendingBalance: 40_000 },
+        },
+      ]);
+
+      const result = await repository.getSummaryTotals(CASH_ID.toUpperCase());
+
+      expect(result.getValue()).toEqual({
+        paymentsByMethod: { CASH: 120_000, CARD: 0, TRANSFER: 50_000 },
+        salesCount: 5,
+        cancelledSalesCount: 1,
+        pendingBalanceTotal: 70_000,
+      });
+      expect(prisma.payment.groupBy).toHaveBeenCalledWith({
+        by: ['method'],
+        _sum: { amount: true },
+        where: {
+          cashRegisterId: CASH_ID,
+          sale: { status: { not: 'CANCELLED' } },
+        },
+      });
+      expect(prisma.sale.groupBy).toHaveBeenCalledWith({
+        by: ['status'],
+        _count: { _all: true },
+        _sum: { pendingBalance: true },
+        where: { cashRegisterId: CASH_ID },
+      });
+    });
+
+    it('sin pagos ni ventas -> todo a 0', async () => {
+      const { repository, prisma } = setup();
+      prisma.payment.groupBy.mockResolvedValue([]);
+      prisma.sale.groupBy.mockResolvedValue([]);
+
+      const result = await repository.getSummaryTotals(CASH_ID);
+
+      expect(result.getValue()).toEqual({
+        paymentsByMethod: { CASH: 0, CARD: 0, TRANSFER: 0 },
+        salesCount: 0,
+        cancelledSalesCount: 0,
+        pendingBalanceTotal: 0,
+      });
+    });
+
+    it('id inválido -> error de validación sin consultar', async () => {
+      const { repository, prisma } = setup();
+
+      const result = await repository.getSummaryTotals('no-uuid');
+
+      expect(result.isFailure()).toBe(true);
+      expect(prisma.payment.groupBy).not.toHaveBeenCalled();
+      expect(prisma.sale.groupBy).not.toHaveBeenCalled();
+    });
+
+    it('fallo de BD -> RepositoryError', async () => {
+      const { repository, prisma } = setup();
+      prisma.payment.groupBy.mockRejectedValue(new Error('boom'));
+      prisma.sale.groupBy.mockResolvedValue([]);
+
+      const result = await repository.getSummaryTotals(CASH_ID);
+
+      expect(result.isFailure()).toBe(true);
     });
   });
 });

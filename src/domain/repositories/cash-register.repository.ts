@@ -9,7 +9,32 @@ export interface CloseCashRegisterCommand {
   closedAt: Date;
 }
 
+export interface CashRegisterPaymentsByMethod {
+  CASH: number;
+  CARD: number;
+  TRANSFER: number;
+}
+
+/** Totales agregados en BD para el resumen de una caja. */
+export interface CashRegisterSummaryTotals {
+  /** Σ pagos de la caja (payments.cashRegisterId) de ventas no canceladas. */
+  paymentsByMethod: CashRegisterPaymentsByMethod;
+  /** Ventas no canceladas con sales.cashRegisterId = id. */
+  salesCount: number;
+  cancelledSalesCount: number;
+  /** Σ sales.pendingBalance de las ventas PENDING de la caja. */
+  pendingBalanceTotal: number;
+}
+
 export interface CashRegisterRepository {
+  /**
+   * Totales de la caja calculados en la BD (groupBy), con el mismo filtro de
+   * "venta no cancelada" que `sumCashPayments`. Solo lectura.
+   */
+  getSummaryTotals(
+    cashRegisterId: string,
+  ): Promise<Result<CashRegisterSummaryTotals, RepositoryError>>;
+
   create(
     cashRegister: CashRegister,
   ): Promise<Result<CashRegister, RepositoryError>>;
