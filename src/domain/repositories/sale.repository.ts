@@ -6,6 +6,7 @@ import {
   SaleStatusEnum,
 } from '../entities/sale.entity';
 import { RepositoryError } from '../errors/repository.error';
+import { PageRequest, PageSlice } from './pagination';
 
 export interface SaleFilters {
   cashRegisterId?: string;
@@ -67,4 +68,14 @@ export interface SaleRepository {
   update(sale: Sale): Promise<Result<Sale, RepositoryError>>;
   findById(saleId: string): Promise<Result<Sale | null, RepositoryError>>;
   findAll(filters?: SaleFilters): Promise<Result<Sale[], RepositoryError>>;
+
+  /**
+   * Una página de ventas que cumplen los filtros (`createdAt` desc, `id`
+   * desc: orden estable) y el total. Llamar dentro de una transacción para
+   * que `items` y `total` salgan de la misma lectura.
+   */
+  findPage(
+    filters: SaleFilters,
+    page: PageRequest,
+  ): Promise<Result<PageSlice<Sale>, RepositoryError>>;
 }

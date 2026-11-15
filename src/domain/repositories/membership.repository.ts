@@ -2,6 +2,7 @@ import { Result } from 'src/shared/result';
 import { Membership } from '../entities/membership.entity';
 import { MembershipStatusEnum } from '../enums/membership-status.enum';
 import { RepositoryError } from '../errors/repository.error';
+import { PageRequest, PageSlice } from './pagination';
 
 export interface MembershipFilters {
   customerId?: string;
@@ -33,6 +34,15 @@ export interface MembershipRepository {
   findAll(
     filters?: MembershipFilters,
   ): Promise<Result<Membership[], RepositoryError>>;
+
+  /**
+   * Una página de `findAll` (mismo orden: `startDate` desc, `createdAt`
+   * desc, `id` desc, estable) y el total que cumple los filtros.
+   */
+  findPage(
+    filters: MembershipFilters,
+    page: PageRequest,
+  ): Promise<Result<PageSlice<Membership>, RepositoryError>>;
 
   /**
    * Marca EXPIRED, en UN solo `UPDATE`, las membresías `ACTIVE` con

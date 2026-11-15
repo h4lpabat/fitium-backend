@@ -67,14 +67,17 @@ function setup() {
         calls.push('expire');
         return ok(1);
       }),
-      findAll: jest.fn(async () => {
-        calls.push('findAll');
-        return ok([
-          membership(M_FUTURE, '2026-12-14', '2027-01-14'),
-          membership(M_CURRENT, '2026-11-14', '2026-12-14'),
-          // Quedó ACTIVE en BD (p. ej. fila saltada por SKIP LOCKED).
-          membership(M_OVERDUE, '2026-10-14', '2026-11-14'),
-        ]);
+      findPage: jest.fn(async () => {
+        calls.push('findPage');
+        return ok({
+          items: [
+            membership(M_FUTURE, '2026-12-14', '2027-01-14'),
+            membership(M_CURRENT, '2026-11-14', '2026-12-14'),
+            // Quedó ACTIVE en BD (p. ej. fila saltada por SKIP LOCKED).
+            membership(M_OVERDUE, '2026-10-14', '2026-11-14'),
+          ],
+          total: 12,
+        });
       }),
       findById: jest.fn(async (id: string) => {
         calls.push('findById');
@@ -98,30 +101,52 @@ function setup() {
 }
 
 describe('Consultas de membresías', () => {
-  it('findAll: expira primero (hoy Bogotá) y pasa filtros + today', async () => {
+  it('findAll: expira primero (hoy Bogotá) y pasa filtros + today + página', async () => {
     const { findAll, repos, calls } = setup();
 
     const result = await findAll.execute({
       customerId: CUSTOMER_ID,
       status: MembershipStatusEnum.ACTIVE,
+      page: 3,
+      pageSize: 10,
     });
 
     expect(result.isSuccess()).toBe(true);
-    expect(calls).toEqual(['expire', 'findAll']);
+    expect(calls).toEqual(['expire', 'findPage']);
     expect(repos.membershipRepository.expireOverdue).toHaveBeenCalledWith(
       TODAY,
     );
-    expect(repos.membershipRepository.findAll).toHaveBeenCalledWith({
-      customerId: CUSTOMER_ID,
-      status: MembershipStatusEnum.ACTIVE,
-      today: TODAY,
+    expect(repos.membershipRepository.findPage).toHaveBeenCalledWith(
+      {
+        customerId: CUSTOMER_ID,
+        status: MembershipStatusEnum.ACTIVE,
+        today: TODAY,
+      },
+      { page: 3, pageSize: 10 },
+    );
+    expect(result.getValue()).toMatchObject({
+      page: 3,
+      pageSize: 10,
+      total: 12,
     });
+  });
+
+  it('findAll sin página pedida usa la página 1 de 50', async () => {
+    const { findAll, repos } = setup();
+
+    const result = await findAll.execute();
+
+    expect(repos.membershipRepository.findPage).toHaveBeenCalledWith(
+      expect.any(Object),
+      { page: 1, pageSize: 50 },
+    );
+    expect(result.getValue()).toMatchObject({ page: 1, pageSize: 50 });
   });
 
   it('mapea estado efectivo, fechas YYYY-MM-DD e isCurrent', async () => {
     const { findAll } = setup();
 
-    const out = (await findAll.execute()).getValue();
+    const out = (await findAll.execute()).getValue().items;
 
     expect(out.map((m) => [m.id, m.status, m.isCurrent])).toEqual([
       [M_FUTURE, MembershipStatusEnum.ACTIVE, false],
@@ -147,19 +172,39 @@ describe('Consultas de membresías', () => {
     expect(repos.membershipRepository.expireOverdue).not.toHaveBeenCalled();
   });
 
-  it('por cliente: expira solo las del cliente y lista su historial', async () => {
+  it('por cliente: expira solo las del cliente y lista su historial paginado', async () => {
     const { byCustomer, repos } = setup();
 
-    const result = await byCustomer.execute(CUSTOMER_ID);
+    const result = await byCustomer.execute(CUSTOMER_ID, {
+      page: 2,
+      pageSize: 3,
+    });
 
-    expect(result.getValue()).toHaveLength(3);
+    expect(result.getValue().items).toHaveLength(3);
+    expect(result.getValue()).toMatchObject({
+      page: 2,
+      pageSize: 3,
+      total: 12,
+    });
     expect(repos.membershipRepository.expireOverdue).toHaveBeenCalledWith(
       TODAY,
       CUSTOMER_ID,
     );
-    expect(repos.membershipRepository.findAll).toHaveBeenCalledWith({
-      customerId: CUSTOMER_ID,
-    });
+    expect(repos.membershipRepository.findPage).toHaveBeenCalledWith(
+      { customerId: CUSTOMER_ID },
+      { page: 2, pageSize: 3 },
+    );
+  });
+
+  it('por cliente sin página pedida usa la página 1 de 50', async () => {
+    const { byCustomer, repos } = setup();
+
+    await byCustomer.execute(CUSTOMER_ID);
+
+    expect(repos.membershipRepository.findPage).toHaveBeenCalledWith(
+      { customerId: CUSTOMER_ID },
+      { page: 1, pageSize: 50 },
+    );
   });
 
   it('por id: devuelve la membresía con estado efectivo SIN el UPDATE global de expiración; 404 si no existe', async () => {
@@ -183,7 +228,7 @@ describe('Consultas de membresías', () => {
     );
     expect((await findAll.execute()).getError().kind).toBe('INFRASTRUCTURE');
 
-    repos.membershipRepository.findAll.mockRejectedValueOnce(
+    repos.membershipRepository.findPage.mockRejectedValueOnce(
       new TypeError('bug'),
     );
     const bug = await findAll.execute();

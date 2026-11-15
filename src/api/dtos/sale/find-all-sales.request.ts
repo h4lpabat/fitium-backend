@@ -8,8 +8,9 @@ import {
   DATE_RANGE_ORDER_ISSUE,
   isDateRangeOrdered,
 } from '../shared/bogota-date-filter';
+import { paginationFields } from '../shared/pagination';
 
-/** `GET /sales`: filtros opcionales del listado de ventas. */
+/** `GET /sales`: filtros opcionales del listado de ventas, paginado. */
 export const FindAllSalesSchema = z
   .object({
     cashRegisterId: z
@@ -30,6 +31,7 @@ export const FindAllSalesSchema = z
       .optional(),
     startDate: bogotaDateFilter('start', 'La fecha inicial no es válida'),
     endDate: bogotaDateFilter('end', 'La fecha final no es válida'),
+    ...paginationFields,
   })
   .refine(isDateRangeOrdered, DATE_RANGE_ORDER_ISSUE);
 

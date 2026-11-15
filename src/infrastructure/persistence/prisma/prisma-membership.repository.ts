@@ -12,6 +12,10 @@ import {
   MembershipRepository,
 } from 'src/domain/repositories/membership.repository';
 import {
+  PageRequest,
+  PageSlice,
+} from 'src/domain/repositories/pagination';
+import {
   MembershipStatus,
   Prisma,
   Membership as PrismaMembership,
@@ -20,9 +24,17 @@ import {
 import { PrismaService } from 'src/prisma/prisma.service';
 import { UUID_PATTERN } from 'src/shared/constants';
 import { Result } from 'src/shared/result';
+import { toPageArgs } from './page-args';
 import { mapPrismaError } from './prisma-error.mapper';
 
 const MEMBERSHIP_ENTITY = 'Membership';
+
+/** Más reciente primero; `id` desempata para que la paginación sea estable. */
+const MEMBERSHIP_ORDER: Prisma.MembershipOrderByWithRelationInput[] = [
+  { startDate: 'desc' },
+  { createdAt: 'desc' },
+  { id: 'desc' },
+];
 
 type IdField = 'id' | 'customerId' | 'saleId';
 
@@ -98,41 +110,18 @@ export class PrismaMembershipRepository implements MembershipRepository {
   async findAll(
     filters: MembershipFilters = {},
   ): Promise<Result<DomainMembership[], RepositoryError>> {
-    const where: Prisma.MembershipWhereInput = {};
-
-    if (filters.customerId !== undefined) {
-      const result = this.validateId(filters.customerId, 'customerId', 'read');
-      if (result.isFailure()) {
-        return Result.fail(result.getError());
-      }
-      where.customerId = result.getValue();
+    const whereResult = this.buildWhere(filters);
+    if (whereResult.isFailure()) {
+      return Result.fail(whereResult.getError());
     }
-
-    if (filters.saleId !== undefined) {
-      const result = this.validateId(filters.saleId, 'saleId', 'read');
-      if (result.isFailure()) {
-        return Result.fail(result.getError());
-      }
-      where.saleId = result.getValue();
-    }
-
-    if (filters.status !== undefined) {
-      const statusWhere = this.effectiveStatusWhere(
-        filters.status,
-        filters.today,
-      );
-      if (statusWhere.isFailure()) {
-        return Result.fail(statusWhere.getError());
-      }
-      Object.assign(where, statusWhere.getValue());
-    }
+    const where = whereResult.getValue();
 
     let records: PrismaMembership[];
 
     try {
       records = await this._client.membership.findMany({
         where,
-        orderBy: [{ startDate: 'desc' }, { createdAt: 'desc' }, { id: 'desc' }],
+        orderBy: MEMBERSHIP_ORDER,
       });
     } catch (error) {
       return this.failure(error, 'Error obteniendo las membresías', {
@@ -151,6 +140,51 @@ export class PrismaMembershipRepository implements MembershipRepository {
     }
 
     return Result.ok(memberships);
+  }
+
+  async findPage(
+    filters: MembershipFilters,
+    page: PageRequest,
+  ): Promise<Result<PageSlice<DomainMembership>, RepositoryError>> {
+    const pageArgs = toPageArgs(page, MEMBERSHIP_ENTITY);
+    if (pageArgs.isFailure()) {
+      return Result.fail(pageArgs.getError());
+    }
+    const whereResult = this.buildWhere(filters);
+    if (whereResult.isFailure()) {
+      return Result.fail(whereResult.getError());
+    }
+    const where = whereResult.getValue();
+
+    let total: number;
+    let records: PrismaMembership[];
+
+    try {
+      // En serie: dentro de la transacción del UoW el cliente no admite
+      // consultas en paralelo.
+      total = await this._client.membership.count({ where });
+      records = await this._client.membership.findMany({
+        where,
+        orderBy: MEMBERSHIP_ORDER,
+        ...pageArgs.getValue(),
+      });
+    } catch (error) {
+      return this.failure(error, 'Error obteniendo las membresías', {
+        entity: MEMBERSHIP_ENTITY,
+        operation: 'read',
+      });
+    }
+
+    const items: DomainMembership[] = [];
+    for (const record of records) {
+      const mapped = this.toDomainResult(record, 'read');
+      if (mapped.isFailure()) {
+        return Result.fail(mapped.getError());
+      }
+      items.push(mapped.getValue());
+    }
+
+    return Result.ok({ items, total });
   }
 
   async expireOverdue(
@@ -378,6 +412,42 @@ export class PrismaMembershipRepository implements MembershipRepository {
   // ==========================================================================
   // Helpers
   // ==========================================================================
+
+  /** `where` común de `findAll` y `findPage`. Valida antes de consultar. */
+  private buildWhere(
+    filters: MembershipFilters,
+  ): Result<Prisma.MembershipWhereInput, RepositoryError> {
+    const where: Prisma.MembershipWhereInput = {};
+
+    if (filters.customerId !== undefined) {
+      const result = this.validateId(filters.customerId, 'customerId', 'read');
+      if (result.isFailure()) {
+        return Result.fail(result.getError());
+      }
+      where.customerId = result.getValue();
+    }
+
+    if (filters.saleId !== undefined) {
+      const result = this.validateId(filters.saleId, 'saleId', 'read');
+      if (result.isFailure()) {
+        return Result.fail(result.getError());
+      }
+      where.saleId = result.getValue();
+    }
+
+    if (filters.status !== undefined) {
+      const statusWhere = this.effectiveStatusWhere(
+        filters.status,
+        filters.today,
+      );
+      if (statusWhere.isFailure()) {
+        return Result.fail(statusWhere.getError());
+      }
+      Object.assign(where, statusWhere.getValue());
+    }
+
+    return Result.ok(where);
+  }
 
   private effectiveStatusWhere(
     status: MembershipStatusEnum,

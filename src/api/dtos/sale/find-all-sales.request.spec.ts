@@ -21,11 +21,35 @@ describe('FindAllSalesSchema', () => {
       paymentType: 'INSTALLMENTS',
       startDate: new Date('2026-11-01T05:00:00.000Z'),
       endDate: new Date('2026-12-01T04:59:59.999Z'),
+      page: 1,
+      pageSize: 50,
     });
   });
 
-  it('sin filtros es válido', () => {
-    expect(FindAllSalesSchema.safeParse({}).success).toBe(true);
+  it('sin filtros es válido: página 1 de 50 por defecto', () => {
+    expect(FindAllSalesSchema.parse({})).toEqual({ page: 1, pageSize: 50 });
+  });
+
+  it('paginación: convierte page y pageSize de la query (texto) a enteros', () => {
+    expect(FindAllSalesSchema.parse({ page: '3', pageSize: '100' })).toEqual({
+      page: 3,
+      pageSize: 100,
+    });
+  });
+
+  it('paginación: rechaza page < 1, no entera o no numérica, y pageSize fuera de 1..100', () => {
+    for (const query of [
+      { page: '0' },
+      { page: '-1' },
+      { page: '1.5' },
+      { page: 'abc' },
+      { page: '' },
+      { pageSize: '0' },
+      { pageSize: '101' },
+      { pageSize: 'x' },
+    ]) {
+      expect(FindAllSalesSchema.safeParse(query).success).toBe(false);
+    }
   });
 
   it('rechaza UUID, estado, tipo o rango inválidos', () => {

@@ -6,6 +6,8 @@ import { FindMembershipsByCustomerUseCase } from 'src/application/use-cases/memb
 import {
   FindAllMembershipsQueryDto,
   FindAllMembershipsSchema,
+  FindMembershipsByCustomerQueryDto,
+  FindMembershipsByCustomerQuerySchema,
 } from '../dtos/membership/find-all-memberships.request';
 import { IdParamDto, IdParamSchema } from '../dtos/shared/id';
 import { unwrap } from '../shared/unwrap';
@@ -36,9 +38,11 @@ export class MembershipController {
   async findByCustomer(
     @Param('customerId', new ZodValidationPipe(IdParamSchema))
     customerId: IdParamDto,
+    @Query(new ZodValidationPipe(FindMembershipsByCustomerQuerySchema))
+    query: FindMembershipsByCustomerQueryDto,
   ) {
     return unwrap(
-      await this.findMembershipsByCustomerUseCase.execute(customerId),
+      await this.findMembershipsByCustomerUseCase.execute(customerId, query),
     );
   }
 

@@ -185,6 +185,58 @@ describe('PrismaSaleRepository: líneas de plan y filtros', () => {
     expect(invalid.getError().code).toBe('VALIDATION');
     expect(findMany).toHaveBeenCalledTimes(1);
   });
+
+  it('findPage: count + findMany con el mismo where, orden estable y skip/take de la página', async () => {
+    const findMany = jest.fn<Promise<ReturnType<typeof saleRecord>[]>, [unknown]>(
+      async () => [saleRecord()],
+    );
+    const count = jest.fn<Promise<number>, [unknown]>(async () => 41);
+    const repository = new PrismaSaleRepository({
+      sale: { findMany, count },
+    } as unknown as PrismaService);
+    const startDate = new Date('2026-11-01T05:00:00.000Z');
+
+    const result = await repository.findPage(
+      { customerId: CUSTOMER_ID.toUpperCase(), startDate },
+      { page: 3, pageSize: 20 },
+    );
+
+    const where = {
+      customerId: CUSTOMER_ID,
+      createdAt: { gte: startDate, lte: undefined },
+    };
+    expect(count).toHaveBeenCalledWith({ where });
+    expect(findMany).toHaveBeenCalledWith({
+      where,
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+      skip: 40,
+      take: 20,
+    });
+    expect(result.getValue().total).toBe(41);
+    expect(result.getValue().items).toHaveLength(1);
+    expect(result.getValue().items[0].id).toBe(SALE_ID);
+  });
+
+  it('findPage: página o tamaño inválidos y UUID inválido -> VALIDATION sin consultar', async () => {
+    const findMany = jest.fn();
+    const count = jest.fn();
+    const repository = new PrismaSaleRepository({
+      sale: { findMany, count },
+    } as unknown as PrismaService);
+
+    for (const [filters, page] of [
+      [{}, { page: 0, pageSize: 10 }],
+      [{}, { page: 1.5, pageSize: 10 }],
+      [{}, { page: 1, pageSize: 0 }],
+      [{}, { page: 1, pageSize: 101 }],
+      [{ customerId: 'x' }, { page: 1, pageSize: 10 }],
+    ] as const) {
+      const result = await repository.findPage(filters, page);
+      expect(result.getError().code).toBe('VALIDATION');
+    }
+    expect(findMany).not.toHaveBeenCalled();
+    expect(count).not.toHaveBeenCalled();
+  });
 });
 
 describe('PrismaSaleRepository.update', () => {

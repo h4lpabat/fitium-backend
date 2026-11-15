@@ -68,7 +68,7 @@ class FakeUnitOfWork extends UnitOfWork {
 function setup() {
   const repos = {
     saleRepository: {
-      findAll: jest.fn(async () => ok([makeSale()])),
+      findPage: jest.fn(async () => ok({ items: [makeSale()], total: 7 })),
       findById: jest.fn(async (id: string) =>
         ok(id === SALE_ID ? makeSale() : null),
       ),
@@ -136,7 +136,7 @@ function setup() {
 }
 
 describe('FindAllSalesUseCase', () => {
-  it('pasa los filtros al repositorio y devuelve cabeceras', async () => {
+  it('pasa filtros y página al repositorio y devuelve { items, page, pageSize, total }', async () => {
     const { findAll, repos } = setup();
     const startDate = new Date('2026-11-01T00:00:00.000Z');
     const endDate = new Date('2026-11-30T23:59:59.999Z');
@@ -148,17 +148,25 @@ describe('FindAllSalesUseCase', () => {
       paymentType: PaymentTypeEnum.INSTALLMENTS,
       startDate,
       endDate,
+      page: 2,
+      pageSize: 5,
     });
 
-    expect(repos.saleRepository.findAll).toHaveBeenCalledWith({
-      cashRegisterId: CASH_ID,
-      customerId: CUSTOMER_ID,
-      status: SaleStatusEnum.PENDING,
-      type: PaymentTypeEnum.INSTALLMENTS,
-      startDate,
-      endDate,
-    });
-    expect(result.getValue()).toEqual([
+    expect(repos.saleRepository.findPage).toHaveBeenCalledWith(
+      {
+        cashRegisterId: CASH_ID,
+        customerId: CUSTOMER_ID,
+        status: SaleStatusEnum.PENDING,
+        type: PaymentTypeEnum.INSTALLMENTS,
+        startDate,
+        endDate,
+      },
+      { page: 2, pageSize: 5 },
+    );
+    expect(result.getValue().page).toBe(2);
+    expect(result.getValue().pageSize).toBe(5);
+    expect(result.getValue().total).toBe(7);
+    expect(result.getValue().items).toEqual([
       {
         id: SALE_ID,
         cashRegisterId: CASH_ID,
@@ -176,6 +184,22 @@ describe('FindAllSalesUseCase', () => {
     ]);
   });
 
+  it('sin página pedida usa la página 1 de 50', async () => {
+    const { findAll, repos } = setup();
+
+    const result = await findAll.execute();
+
+    expect(repos.saleRepository.findPage).toHaveBeenCalledWith(
+      expect.any(Object),
+      { page: 1, pageSize: 50 },
+    );
+    expect(result.getValue()).toMatchObject({
+      page: 1,
+      pageSize: 50,
+      total: 7,
+    });
+  });
+
   it('rango de fechas invertido -> VALIDATION sin consultar', async () => {
     const { findAll, repos } = setup();
 
@@ -186,12 +210,12 @@ describe('FindAllSalesUseCase', () => {
 
     expect(result.getError().kind).toBe('VALIDATION');
     expect(result.getError().code).toBe(SaleErrorCode.INVALID_DATE_RANGE);
-    expect(repos.saleRepository.findAll).not.toHaveBeenCalled();
+    expect(repos.saleRepository.findPage).not.toHaveBeenCalled();
   });
 
   it('error inesperado -> 500 SALE_FIND_FAILED', async () => {
     const { findAll, repos } = setup();
-    repos.saleRepository.findAll.mockRejectedValueOnce(new TypeError('bug'));
+    repos.saleRepository.findPage.mockRejectedValueOnce(new TypeError('bug'));
 
     const result = await findAll.execute();
 

@@ -13,6 +13,7 @@ function setup() {
     $queryRaw: jest.fn(async () => [{ id: CUSTOMER_ID }]),
     membership: {
       findMany: jest.fn(async () => []),
+      count: jest.fn(async () => 0),
       findFirst: jest.fn(
         async (): Promise<{ id: string; saleId: string } | null> => null,
       ),
@@ -146,6 +147,51 @@ describe('PrismaMembershipRepository', () => {
       },
       { status: 'CANCELLED' },
     ]);
+  });
+
+  it('findPage: count + findMany con el mismo where (estado efectivo), orden estable y skip/take', async () => {
+    const { client, repository } = setup();
+    client.membership.count.mockResolvedValueOnce(73);
+
+    const result = await repository.findPage(
+      {
+        customerId: CUSTOMER_ID.toUpperCase(),
+        status: MembershipStatusEnum.ACTIVE,
+        today: TODAY,
+      },
+      { page: 2, pageSize: 50 },
+    );
+
+    const where = {
+      customerId: CUSTOMER_ID,
+      status: 'ACTIVE',
+      endDate: { gt: TODAY },
+    };
+    expect(client.membership.count).toHaveBeenCalledWith({ where });
+    expect(client.membership.findMany).toHaveBeenCalledWith({
+      where,
+      orderBy: [{ startDate: 'desc' }, { createdAt: 'desc' }, { id: 'desc' }],
+      skip: 50,
+      take: 50,
+    });
+    expect(result.getValue()).toEqual({ items: [], total: 73 });
+  });
+
+  it('findPage: página o tamaño inválidos -> VALIDATION sin consultar', async () => {
+    const { client, repository } = setup();
+
+    for (const page of [
+      { page: 0, pageSize: 10 },
+      { page: 1, pageSize: 0 },
+      { page: 1, pageSize: 101 },
+      { page: 2.5, pageSize: 10 },
+    ]) {
+      expect((await repository.findPage({}, page)).getError().code).toBe(
+        'VALIDATION',
+      );
+    }
+    expect(client.membership.count).not.toHaveBeenCalled();
+    expect(client.membership.findMany).not.toHaveBeenCalled();
   });
 
   it('cancelActiveBySaleId: un solo updateMany solo sobre ACTIVE vigentes de la venta', async () => {
