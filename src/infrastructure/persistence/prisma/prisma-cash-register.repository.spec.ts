@@ -5,8 +5,17 @@ const CASH_ID = '55555555-5555-4555-8555-555555555555';
 const USER_ID = '22222222-2222-4222-8222-222222222222';
 
 function setup() {
+  /** Cliente de la transacción de solo lectura del resumen. */
+  const tx = {
+    $executeRaw: jest.fn(async () => 0),
+    payment: { groupBy: jest.fn() },
+    sale: { groupBy: jest.fn() },
+  };
   const prisma = {
     $queryRaw: jest.fn(),
+    $transaction: jest.fn(
+      async (work: (client: typeof tx) => Promise<unknown>) => work(tx),
+    ),
     cashRegister: { updateMany: jest.fn(), update: jest.fn() },
     payment: { aggregate: jest.fn(), groupBy: jest.fn() },
     sale: { groupBy: jest.fn() },
@@ -14,6 +23,7 @@ function setup() {
 
   return {
     prisma,
+    tx,
     repository: new PrismaCashRegisterRepository(
       prisma as unknown as PrismaService,
     ),
@@ -134,12 +144,12 @@ describe('PrismaCashRegisterRepository (venta / cierre)', () => {
 
   describe('getSummaryTotals', () => {
     it('agrupa en BD pagos por método (mismo filtro que sumCashPayments) y ventas por estado', async () => {
-      const { repository, prisma } = setup();
-      prisma.payment.groupBy.mockResolvedValue([
+      const { repository, tx } = setup();
+      tx.payment.groupBy.mockResolvedValue([
         { method: 'CASH', _sum: { amount: 120_000 } },
         { method: 'TRANSFER', _sum: { amount: 50_000 } },
       ]);
-      prisma.sale.groupBy.mockResolvedValue([
+      tx.sale.groupBy.mockResolvedValue([
         { status: 'PAID', _count: { _all: 3 }, _sum: { pendingBalance: 0 } },
         {
           status: 'PENDING',
@@ -161,7 +171,7 @@ describe('PrismaCashRegisterRepository (venta / cierre)', () => {
         cancelledSalesCount: 1,
         pendingBalanceTotal: 70_000,
       });
-      expect(prisma.payment.groupBy).toHaveBeenCalledWith({
+      expect(tx.payment.groupBy).toHaveBeenCalledWith({
         by: ['method'],
         _sum: { amount: true },
         where: {
@@ -169,7 +179,7 @@ describe('PrismaCashRegisterRepository (venta / cierre)', () => {
           sale: { status: { not: 'CANCELLED' } },
         },
       });
-      expect(prisma.sale.groupBy).toHaveBeenCalledWith({
+      expect(tx.sale.groupBy).toHaveBeenCalledWith({
         by: ['status'],
         _count: { _all: true },
         _sum: { pendingBalance: true },
@@ -177,10 +187,41 @@ describe('PrismaCashRegisterRepository (venta / cierre)', () => {
       });
     });
 
+    it('las dos agregaciones van en UNA transacción REPEATABLE READ de solo lectura (misma instantánea), en serie y sobre el cliente de la transacción', async () => {
+      const { repository, prisma, tx } = setup();
+      const order: string[] = [];
+      tx.$executeRaw.mockImplementation(async () => {
+        order.push('readOnly');
+        return 0;
+      });
+      tx.payment.groupBy.mockImplementation(async () => {
+        order.push('payments');
+        return [];
+      });
+      tx.sale.groupBy.mockImplementation(async () => {
+        order.push('sales');
+        return [];
+      });
+
+      const result = await repository.getSummaryTotals(CASH_ID);
+
+      expect(result.isSuccess()).toBe(true);
+      expect(prisma.$transaction).toHaveBeenCalledTimes(1);
+      expect(prisma.$transaction).toHaveBeenCalledWith(expect.any(Function), {
+        isolationLevel: 'RepeatableRead',
+      });
+      const { text } = sqlOf(tx.$executeRaw.mock.calls[0] as unknown[]);
+      expect(text).toBe('SET TRANSACTION READ ONLY');
+      expect(order).toEqual(['readOnly', 'payments', 'sales']);
+      // Nada se lee fuera de la transacción.
+      expect(prisma.payment.groupBy).not.toHaveBeenCalled();
+      expect(prisma.sale.groupBy).not.toHaveBeenCalled();
+    });
+
     it('sin pagos ni ventas -> todo a 0', async () => {
-      const { repository, prisma } = setup();
-      prisma.payment.groupBy.mockResolvedValue([]);
-      prisma.sale.groupBy.mockResolvedValue([]);
+      const { repository, tx } = setup();
+      tx.payment.groupBy.mockResolvedValue([]);
+      tx.sale.groupBy.mockResolvedValue([]);
 
       const result = await repository.getSummaryTotals(CASH_ID);
 
@@ -193,19 +234,20 @@ describe('PrismaCashRegisterRepository (venta / cierre)', () => {
     });
 
     it('id inválido -> error de validación sin consultar', async () => {
-      const { repository, prisma } = setup();
+      const { repository, prisma, tx } = setup();
 
       const result = await repository.getSummaryTotals('no-uuid');
 
       expect(result.isFailure()).toBe(true);
-      expect(prisma.payment.groupBy).not.toHaveBeenCalled();
-      expect(prisma.sale.groupBy).not.toHaveBeenCalled();
+      expect(prisma.$transaction).not.toHaveBeenCalled();
+      expect(tx.payment.groupBy).not.toHaveBeenCalled();
+      expect(tx.sale.groupBy).not.toHaveBeenCalled();
     });
 
     it('fallo de BD -> RepositoryError', async () => {
-      const { repository, prisma } = setup();
-      prisma.payment.groupBy.mockRejectedValue(new Error('boom'));
-      prisma.sale.groupBy.mockResolvedValue([]);
+      const { repository, tx } = setup();
+      tx.payment.groupBy.mockRejectedValue(new Error('boom'));
+      tx.sale.groupBy.mockResolvedValue([]);
 
       const result = await repository.getSummaryTotals(CASH_ID);
 
