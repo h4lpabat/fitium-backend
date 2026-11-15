@@ -67,8 +67,11 @@ export const PASSWORD_DIGIT_PATTERN = /\d/;
 export const PASSWORD_SPECIAL_CHAR_PATTERN =
   /[!@#$%^&*(),.?":{}|<>\-_=+\[\]\\\/`~;']/;
 
-/** Máximo monetario permitido en COP (entero, sin centavos). */
-export const MAX_COP_AMOUNT = 99_999_999;
+/**
+ * Máximo monetario permitido en COP (entero, sin centavos). Se reexporta del
+ * dominio para que HTTP y entidades usen una sola fuente.
+ */
+export { MAX_COP_AMOUNT } from 'src/domain/value-objects/money.vo';
 
 /** `email VarChar(150)` en el schema de Prisma. */
 export const MAX_EMAIL_LENGTH = 150;

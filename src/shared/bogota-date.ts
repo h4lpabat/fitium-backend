@@ -31,3 +31,48 @@ export function bogotaToday(now: Date = new Date()): Date {
 export function toDateOnlyString(date: Date): string {
   return date.toISOString().slice(0, 10);
 }
+
+const DATE_ONLY_PATTERN = /^(\d{4})-(\d{2})-(\d{2})$/;
+
+/** Intervalo `[start, endExclusive)` de instantes UTC de un día de Bogotá. */
+export interface BogotaDayRange {
+  start: Date;
+  endExclusive: Date;
+}
+
+/**
+ * Instantes UTC que cubren el día de calendario `YYYY-MM-DD` en Bogotá.
+ *
+ * - `start`: 00:00 de Bogotá (= 05:00Z del mismo día).
+ * - `endExclusive`: 00:00 de Bogotá del día siguiente (= 05:00Z).
+ *
+ * Devuelve `null` si el texto no es `YYYY-MM-DD` o la fecha no existe en el
+ * calendario (`2026-02-30`): `Date.UTC` la desbordaría a marzo sin avisar.
+ * No usa la zona horaria del proceso.
+ */
+export function bogotaDayRange(dateOnly: string): BogotaDayRange | null {
+  const match = DATE_ONLY_PATTERN.exec(dateOnly);
+  if (match === null) {
+    return null;
+  }
+
+  const year = Number(match[1]);
+  const monthIndex = Number(match[2]) - 1;
+  const day = Number(match[3]);
+  const calendarDay = new Date(Date.UTC(year, monthIndex, day));
+
+  if (
+    calendarDay.getUTCFullYear() !== year ||
+    calendarDay.getUTCMonth() !== monthIndex ||
+    calendarDay.getUTCDate() !== day
+  ) {
+    return null;
+  }
+
+  const start = new Date(calendarDay.getTime() - BOGOTA_OFFSET_MS);
+  const endExclusive = new Date(
+    Date.UTC(year, monthIndex, day + 1) - BOGOTA_OFFSET_MS,
+  );
+
+  return { start, endExclusive };
+}
