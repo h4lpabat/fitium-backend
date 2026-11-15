@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { MAX_COP_AMOUNT } from '../shared/validation.constants';
 
 /**
  * Contrato de creación de ventas.
@@ -14,7 +15,6 @@ import { z } from 'zod';
 
 const MAX_ITEMS = 100;
 const MAX_ITEM_QUANTITY = 10_000;
-const MAX_COP_AMOUNT = 99_999_999;
 
 const PaymentMethodSchema = z.enum(['CASH', 'CARD', 'TRANSFER'], {
   message: 'El medio de pago debe ser CASH, CARD o TRANSFER',
@@ -23,7 +23,7 @@ const PaymentMethodSchema = z.enum(['CASH', 'CARD', 'TRANSFER'], {
 const SaleItemSchema = z.object({
   productId: z.uuid({ message: 'El ID del producto debe ser un UUID' }),
   quantity: z
-    .number('La cantidad debe ser un número')
+    .number({ message: 'La cantidad debe ser un número' })
     .int('La cantidad debe ser un número entero')
     .min(1, 'La cantidad debe ser al menos 1')
     .max(
@@ -38,7 +38,9 @@ const SaleItemSchema = z.object({
  * El cliente debe enviar una sola línea con la cantidad total.
  */
 const SaleItemsSchema = z
-  .array(SaleItemSchema)
+  .array(SaleItemSchema, {
+    message: 'Los productos de la venta deben enviarse en una lista',
+  })
   .min(1, 'La venta debe tener al menos un producto')
   .max(MAX_ITEMS, `La venta no puede tener más de ${MAX_ITEMS} productos`)
   .refine(
@@ -59,6 +61,12 @@ const CustomerIdSchema = z.uuid({
   message: 'El ID del cliente debe ser un UUID',
 });
 
+const InitialPaymentAmountSchema = z
+  .number({ message: 'El abono inicial debe ser un número' })
+  .int('El abono inicial debe ser un número entero en pesos, sin centavos')
+  .positive('El abono inicial debe ser mayor que cero')
+  .max(MAX_COP_AMOUNT, 'El abono inicial es demasiado alto');
+
 /** `POST /sales/cash`: venta de contado, un único pago por el total. */
 export const CreateCashSaleSchema = z.object({
   cashRegisterId: CashRegisterIdSchema,
@@ -78,19 +86,14 @@ export const CreateInstallmentsSaleSchema = z.object({
   items: SaleItemsSchema,
   initialPayment: z
     .object({
-      amount: z
-        .number('El abono inicial debe ser un número')
-        .int(
-          'El abono inicial debe ser un número entero en pesos, sin centavos',
-        )
-        .positive('El abono inicial debe ser mayor que cero')
-        .max(MAX_COP_AMOUNT, 'El abono inicial es demasiado alto'),
+      amount: InitialPaymentAmountSchema,
       method: PaymentMethodSchema,
     })
     .optional(),
 });
 
 export type CreateCashSaleRequestDto = z.infer<typeof CreateCashSaleSchema>;
+
 export type CreateInstallmentsSaleRequestDto = z.infer<
   typeof CreateInstallmentsSaleSchema
 >;

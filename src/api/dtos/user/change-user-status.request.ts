@@ -6,7 +6,7 @@ import { z } from 'zod';
  */
 export const ChangeUserStatusSchema = z.object({
   isActive: z.boolean({
-    message: 'isActive es obligatorio y debe ser booleano',
+    message: 'isActive es obligatorio y debe ser booleano (true o false)',
   }),
 });
 

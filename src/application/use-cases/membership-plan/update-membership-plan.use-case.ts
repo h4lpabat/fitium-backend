@@ -44,6 +44,14 @@ export class UpdateMembershipPlanUseCase {
       updatedPlan = result.getValue();
     }
 
+    if (input.durationMonths) {
+      const result = updatedPlan.changeDurationMonths(input.durationMonths);
+      if (result.isFailure()) {
+        return Result.fail(fromDomainError(result.getError()));
+      }
+      updatedPlan = result.getValue();
+    }
+
     if (input.price) {
       const result = updatedPlan.changePrice(input.price);
       if (result.isFailure()) {

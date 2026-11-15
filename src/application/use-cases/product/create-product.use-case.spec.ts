@@ -1,4 +1,4 @@
-import { CreateProductSchema } from 'src/api/dtos/product/create-cash-register.request';
+import { CreateProductSchema } from 'src/api/dtos/product/create-product.request';
 import {
   UnitOfWork,
   UnitOfWorkRepositories,
@@ -109,8 +109,7 @@ function setup() {
 
 describe('CreateProductUseCase', () => {
   it('alta con stock 10: crea el producto y un movimiento IN de 10 en la misma transacción', async () => {
-    const { useCase, productRepository, inventoryMovementRepository } =
-      setup();
+    const { useCase, productRepository, inventoryMovementRepository } = setup();
 
     const result = await useCase.execute(USER_ID, {
       categoryId: CATEGORY_ID,
@@ -182,8 +181,8 @@ describe('CreateProductSchema', () => {
     expect(CreateProductSchema.safeParse({ ...base, stock: -1 }).success).toBe(
       false,
     );
-    expect(
-      CreateProductSchema.safeParse({ ...base, stock: 1.5 }).success,
-    ).toBe(false);
+    expect(CreateProductSchema.safeParse({ ...base, stock: 1.5 }).success).toBe(
+      false,
+    );
   });
 });

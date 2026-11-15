@@ -13,6 +13,7 @@ import { CurrentUser } from '../decorators/current-user.decorator';
 import { unwrap } from '../shared/unwrap';
 import { ZodValidationPipe } from 'nestjs-zod';
 import { FindByIdCashRegisterUseCase } from 'src/application/use-cases/cash-register/find-by-id-cash-register.use-case';
+import { IdParamSchema } from '../dtos/shared/id';
 
 @Controller('cash-registers')
 export class CashRegisterController {
@@ -45,13 +46,15 @@ export class CashRegisterController {
   }
 
   @Get(':id')
-  async findById(@Param('id') cashId: string) {
+  async findById(
+    @Param('id', new ZodValidationPipe(IdParamSchema)) cashId: string,
+  ) {
     return unwrap(await this.findByIdCashRegisterUseCase.execute(cashId));
   }
 
   @Patch('close/:id')
   async close(
-    @Param('id') id: string,
+    @Param('id', new ZodValidationPipe(IdParamSchema)) id: string,
     @Body(new ZodValidationPipe(CloseCashRegisterSchema))
     request: CloseCashRegisterRequestDto,
     @CurrentUser('sub') userId: string,

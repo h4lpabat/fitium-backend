@@ -26,7 +26,7 @@ export class UpdateCustomerUseCase {
 
     let updatedCustomer = customer;
 
-    if (input.firstName) {
+    if (input.firstName !== undefined) {
       const result = updatedCustomer.changeFirstName(input.firstName);
       if (result.isFailure()) {
         return Result.fail(fromDomainError(result.getError()));
@@ -34,7 +34,7 @@ export class UpdateCustomerUseCase {
       updatedCustomer = result.getValue();
     }
 
-    if (input.lastName) {
+    if (input.lastName !== undefined) {
       const result = updatedCustomer.changeLastName(input.lastName);
       if (result.isFailure()) {
         return Result.fail(fromDomainError(result.getError()));
@@ -42,7 +42,7 @@ export class UpdateCustomerUseCase {
       updatedCustomer = result.getValue();
     }
 
-    if (input.email) {
+    if (input.email !== undefined) {
       const result = updatedCustomer.changeEmail(input.email);
       if (result.isFailure()) {
         return Result.fail(fromDomainError(result.getError()));
@@ -50,7 +50,7 @@ export class UpdateCustomerUseCase {
       updatedCustomer = result.getValue();
     }
 
-    if (input.phone) {
+    if (input.phone !== undefined) {
       const result = updatedCustomer.changePhone(input.phone);
       if (result.isFailure()) {
         return Result.fail(fromDomainError(result.getError()));

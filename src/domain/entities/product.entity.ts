@@ -465,6 +465,26 @@ export class Product {
     );
   }
 
+  /**
+   * Ajuste por conteo físico: fija el stock en un objetivo absoluto.
+   *
+   * No persiste por sí solo. El caso de uso de ajuste lo usa para validar el
+   * objetivo y calcular el delta que se aplica de forma atómica al stock.
+   */
+  changeStock(targetStock: number): Result<Product, DomainError> {
+    const stockResult = Product.validateStock(targetStock);
+    if (stockResult.isFailure()) {
+      return Result.fail(stockResult.getError());
+    }
+
+    return Result.ok(
+      this.copyWith({
+        stock: stockResult.getValue(),
+        updatedAt: new Date(),
+      }),
+    );
+  }
+
   deactivate(): Result<Product, DomainError> {
     if (!this._isActive) {
       return Result.fail(

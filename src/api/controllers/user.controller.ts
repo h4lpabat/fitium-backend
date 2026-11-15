@@ -91,7 +91,7 @@ export class UserController {
 
   @Patch('/change-password/:id')
   async changePassword(
-    @Param('id') id: string,
+    @Param('id', new ZodValidationPipe(UserIdParamSchema)) id: string,
     @Body(new ZodValidationPipe(ChangePasswordSchema))
     request: ChangePasswordRequestDto,
     @CurrentUser() currentUser: TokenPayload,

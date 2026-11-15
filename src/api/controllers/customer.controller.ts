@@ -4,10 +4,14 @@ import { FindAllCustomersUseCase } from 'src/application/use-cases/customer/find
 import {
   CreateCustomerRequestDto,
   CreateCustomerSchema,
-} from '../dtos/create-customer.request';
+} from '../dtos/customer/create-customer.request';
 import { FindByIdCustomerUseCase } from 'src/application/use-cases/customer/find-by-id-customer.use-case';
 import { UpdateCustomerUseCase } from 'src/application/use-cases/customer/update-customer.use-case';
-import { UpdateCustomerRequestDto } from '../dtos/update-customer.request';
+import {
+  UpdateCustomerRequestDto,
+  UpdateCustomerSchema,
+} from '../dtos/customer/update-customer.request';
+import { IdParamSchema } from '../dtos/shared/id';
 import { ChangeStatusCustomerUseCase } from 'src/application/use-cases/customer/change-status-customer.use-case';
 import { ZodValidationPipe } from 'nestjs-zod';
 import { unwrap } from '../shared/unwrap';
@@ -31,19 +35,24 @@ export class CustomerController {
   }
 
   @Get(':id')
-  async findById(@Param('id') id: string) {
+  async findById(
+    @Param('id', new ZodValidationPipe(IdParamSchema)) id: string,
+  ) {
     return unwrap(await this.findByIdCustomerUseCase.execute(id));
   }
 
   @Patch('change-status/:id')
-  async changeStatus(@Param('id') id: string) {
+  async changeStatus(
+    @Param('id', new ZodValidationPipe(IdParamSchema)) id: string,
+  ) {
     return unwrap(await this.changeStatusCustomerUseCase.execute(id));
   }
 
   @Patch(':id')
   async update(
-    @Param('id') id: string,
-    @Body() request: UpdateCustomerRequestDto,
+    @Param('id', new ZodValidationPipe(IdParamSchema)) id: string,
+    @Body(new ZodValidationPipe(UpdateCustomerSchema))
+    request: UpdateCustomerRequestDto,
   ) {
     return unwrap(await this.updateCustomerUseCase.execute(id, request));
   }

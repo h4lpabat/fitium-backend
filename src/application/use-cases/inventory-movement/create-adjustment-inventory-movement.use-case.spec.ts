@@ -134,13 +134,13 @@ function setup(stock: number | null) {
 }
 
 describe('CreateAdjustmentInventoryMovementUseCase', () => {
-  it('ajuste +5 sobre stock 20: increaseStock(5) y movimiento ADJUSTMENT +5', async () => {
+  it('fija el stock en 25 desde 20: aplica delta +5 y registra ADJUSTMENT +5', async () => {
     const { useCase, productRepository, inventoryMovementRepository } =
       setup(20);
 
     const result = await useCase.execute(USER_ID, {
       productId: PRODUCT_ID,
-      quantity: 5,
+      targetStock: 25,
     });
 
     expect(result.isSuccess()).toBe(true);
@@ -156,47 +156,81 @@ describe('CreateAdjustmentInventoryMovementUseCase', () => {
     expect(result.getValue().quantity).toBe(5);
   });
 
-  it('ajuste -5 sobre stock 20: decreaseStock(5) y movimiento ADJUSTMENT -5', async () => {
+  it('fija el stock en 8 desde 10: aplica delta -2 y registra ADJUSTMENT -2', async () => {
+    const { useCase, productRepository, inventoryMovementRepository } =
+      setup(10);
+
+    const result = await useCase.execute(USER_ID, {
+      productId: PRODUCT_ID,
+      targetStock: 8,
+    });
+
+    expect(result.isSuccess()).toBe(true);
+    expect(productRepository.decreaseStock).toHaveBeenCalledWith(PRODUCT_ID, 2);
+    expect(productRepository.increaseStock).not.toHaveBeenCalled();
+    expect(productRepository.state.stock).toBe(8);
+
+    const movement = inventoryMovementRepository.create.mock
+      .calls[0][0] as InventoryMovement;
+    expect(movement.quantity).toBe(-2);
+    expect(result.getValue().quantity).toBe(-2);
+  });
+
+  it('permite fijar el stock en 0: registra el delta negativo completo', async () => {
     const { useCase, productRepository, inventoryMovementRepository } =
       setup(20);
 
     const result = await useCase.execute(USER_ID, {
       productId: PRODUCT_ID,
-      quantity: -5,
+      targetStock: 0,
     });
 
     expect(result.isSuccess()).toBe(true);
     expect(productRepository.decreaseStock).toHaveBeenCalledWith(
       PRODUCT_ID,
-      5,
+      20,
     );
-    expect(productRepository.state.stock).toBe(15);
+    expect(productRepository.state.stock).toBe(0);
+
     const movement = inventoryMovementRepository.create.mock
       .calls[0][0] as InventoryMovement;
-    expect(movement.quantity).toBe(-5);
+    expect(movement.quantity).toBe(-20);
   });
 
-  it('ajuste -30 sobre stock 20: INSUFFICIENT_STOCK -> CONFLICT y sin movimiento', async () => {
+  it('objetivo igual al stock actual: VALIDATION y sin movimiento', async () => {
     const { useCase, productRepository, inventoryMovementRepository } =
       setup(20);
 
     const result = await useCase.execute(USER_ID, {
       productId: PRODUCT_ID,
-      quantity: -30,
+      targetStock: 20,
     });
 
     expect(result.isFailure()).toBe(true);
-    expect(result.getError().kind).toBe('CONFLICT');
-    expect(result.getError().code).toBe(InventoryErrorCode.INSUFFICIENT_STOCK);
-    expect(productRepository.decreaseStock).toHaveBeenCalledWith(
-      PRODUCT_ID,
-      30,
-    );
-    expect(productRepository.state.stock).toBe(20);
+    expect(result.getError().kind).toBe('VALIDATION');
+    expect(result.getError().code).toBe(InventoryErrorCode.STOCK_UNCHANGED);
+    expect(productRepository.increaseStock).not.toHaveBeenCalled();
+    expect(productRepository.decreaseStock).not.toHaveBeenCalled();
     expect(inventoryMovementRepository.create).not.toHaveBeenCalled();
   });
 
-  it('el repositorio es la autoridad: snapshot obsoleto con stock suficiente pero UPDATE condicionado falla -> CONFLICT', async () => {
+  it('objetivo negativo: VALIDATION y sin movimiento', async () => {
+    const { useCase, productRepository, inventoryMovementRepository } =
+      setup(20);
+
+    const result = await useCase.execute(USER_ID, {
+      productId: PRODUCT_ID,
+      targetStock: -1,
+    });
+
+    expect(result.isFailure()).toBe(true);
+    expect(result.getError().kind).toBe('VALIDATION');
+    expect(productRepository.increaseStock).not.toHaveBeenCalled();
+    expect(productRepository.decreaseStock).not.toHaveBeenCalled();
+    expect(inventoryMovementRepository.create).not.toHaveBeenCalled();
+  });
+
+  it('el repositorio es la autoridad: el delta calculado puede fallar por concurrencia', async () => {
     const { useCase, productRepository, inventoryMovementRepository } =
       setup(50);
     // Otro proceso vendió entre la lectura y la escritura.
@@ -206,7 +240,7 @@ describe('CreateAdjustmentInventoryMovementUseCase', () => {
 
     const result = await useCase.execute(USER_ID, {
       productId: PRODUCT_ID,
-      quantity: -30,
+      targetStock: 20,
     });
 
     expect(result.isFailure()).toBe(true);
@@ -220,7 +254,7 @@ describe('CreateAdjustmentInventoryMovementUseCase', () => {
 
     const result = await useCase.execute(USER_ID, {
       productId: PRODUCT_ID,
-      quantity: -1,
+      targetStock: 8,
     });
 
     expect(result.isFailure()).toBe(true);
@@ -232,10 +266,19 @@ describe('CreateAdjustmentInventoryMovementUseCase', () => {
 });
 
 describe('CreateAdjustmentInventoryMovementSchema', () => {
-  it('rechaza un ajuste de 0', () => {
+  it('acepta un stock objetivo de cero', () => {
     const parsed = CreateAdjustmentInventoryMovementSchema.safeParse({
       productId: PRODUCT_ID,
-      quantity: 0,
+      targetStock: 0,
+    });
+
+    expect(parsed.success).toBe(true);
+  });
+
+  it('rechaza un stock objetivo negativo', () => {
+    const parsed = CreateAdjustmentInventoryMovementSchema.safeParse({
+      productId: PRODUCT_ID,
+      targetStock: -1,
     });
     expect(parsed.success).toBe(false);
   });
@@ -243,25 +286,25 @@ describe('CreateAdjustmentInventoryMovementSchema', () => {
   it('rechaza cantidades no enteras', () => {
     const parsed = CreateAdjustmentInventoryMovementSchema.safeParse({
       productId: PRODUCT_ID,
-      quantity: 1.5,
+      targetStock: 1.5,
     });
     expect(parsed.success).toBe(false);
   });
 
-  it('rechaza magnitudes por encima del tope', () => {
+  it('rechaza objetivos por encima del tope', () => {
     expect(
       CreateAdjustmentInventoryMovementSchema.safeParse({
         productId: PRODUCT_ID,
-        quantity: -1_000_001,
+        targetStock: 1_000_001,
       }).success,
     ).toBe(false);
   });
 
-  it('acepta deltas negativos y positivos', () => {
+  it('acepta objetivos positivos y exige targetStock en lugar de quantity', () => {
     expect(
       CreateAdjustmentInventoryMovementSchema.safeParse({
         productId: PRODUCT_ID,
-        quantity: -3,
+        targetStock: 7,
       }).success,
     ).toBe(true);
     expect(
@@ -269,6 +312,6 @@ describe('CreateAdjustmentInventoryMovementSchema', () => {
         productId: PRODUCT_ID,
         quantity: 7,
       }).success,
-    ).toBe(true);
+    ).toBe(false);
   });
 });

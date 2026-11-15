@@ -1,4 +1,4 @@
-import { UpdateProductSchema } from 'src/api/dtos/product/create-cash-register.request';
+import { UpdateProductSchema } from 'src/api/dtos/product/create-product.request';
 import { Product } from 'src/domain/entities/product.entity';
 import { RepositoryError } from 'src/domain/errors/repository.error';
 import { CategoryRepository } from 'src/domain/repositories/category.repository';
@@ -39,7 +39,10 @@ describe('UpdateProductUseCase', () => {
     );
 
     // El body pasa por el schema del controlador: `stock` se descarta.
-    const body = UpdateProductSchema.parse({ name: 'Proteina Iso', stock: 999 });
+    const body = UpdateProductSchema.parse({
+      name: 'Proteina Iso',
+      stock: 999,
+    });
     expect(body).not.toHaveProperty('stock');
 
     const result = await useCase.execute(PRODUCT_ID, body);

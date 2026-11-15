@@ -30,8 +30,6 @@ export class FindByIdCashRegisterUseCase {
       );
     }
 
-    console.log(cash);
-
     return Result.ok(CashRegisterMapper.toDetailsResponseDTO(cash));
   }
 }

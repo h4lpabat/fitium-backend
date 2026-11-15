@@ -16,9 +16,16 @@ import { CreateAdjustmentInventoryMovementInput } from './dtos/create-adjustment
 import { applyStockDelta } from './apply-stock-delta';
 
 /**
- * Ajuste de inventario como DELTA con signo: `quantity > 0` suma unidades y
- * `quantity < 0` las resta. El movimiento ADJUSTMENT registra exactamente ese
- * delta, de modo que la suma de movimientos cuadra con el stock.
+ * Ajuste de inventario por STOCK OBJETIVO (conteo físico).
+ *
+ * El cliente envía el stock final deseado, no un delta. El caso de uso lee el
+ * stock actual dentro de la transacción y calcula `delta = targetStock -
+ * stockActual`; el movimiento ADJUSTMENT registra ese delta con signo, de modo
+ * que la suma de movimientos sigue cuadrando con el stock.
+ *
+ * El stock objetivo puede ser 0 y no puede ser negativo. Si coincide con el
+ * stock actual no hay movimiento que registrar y se devuelve un error de
+ * validación.
  *
  * Todo ocurre en una transacción: primero la operación atómica de stock
  * (que falla con CONFLICT si el stock quedaría negativo) y luego el registro
@@ -63,9 +70,25 @@ export class CreateAdjustmentInventoryMovementUseCase {
           throw ApplicationError.notFound('Producto no encontrado.');
         }
 
+        // Valida el objetivo (0..MAX_STOCK) antes de calcular el delta.
+        const targetProductResult = product.changeStock(input.targetStock);
+
+        if (targetProductResult.isFailure()) {
+          throw fromDomainError(targetProductResult.getError());
+        }
+
+        const delta = targetProductResult.getValue().stock - product.stock;
+
+        if (delta === 0) {
+          throw ApplicationError.validation(
+            'El stock nuevo debe ser diferente al stock actual.',
+            InventoryErrorCode.STOCK_UNCHANGED,
+          );
+        }
+
         const inventoryMovementResult = InventoryMovement.create({
           productId: product.id,
-          quantity: input.quantity,
+          quantity: delta,
           type: InventoryMovementTypeEnum.ADJUSTMENT,
           userId: user.id,
         });
@@ -75,17 +98,6 @@ export class CreateAdjustmentInventoryMovementUseCase {
         }
 
         const inventoryMovement = inventoryMovementResult.getValue();
-
-        // Pre-validación de dominio solo para entradas (tope MAX_STOCK). Para
-        // salidas NO se valida contra el stock leído (puede estar obsoleto):
-        // la autoridad es el UPDATE condicionado del repositorio.
-        if (inventoryMovement.quantity > 0) {
-          const check = product.increaseStock(inventoryMovement.quantity);
-
-          if (check.isFailure()) {
-            throw fromDomainError(check.getError());
-          }
-        }
 
         await applyStockDelta(
           productRepository,
