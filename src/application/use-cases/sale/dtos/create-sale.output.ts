@@ -3,9 +3,12 @@ import {
   PaymentTypeEnum,
   SaleStatusEnum,
 } from 'src/domain/entities/sale.entity';
+import { MembershipOutput } from '../../membership/dtos/membership.output';
 
 export interface CreateSaleItemOutput {
-  productId: string;
+  /** Producto XOR plan: el otro va en `null`. */
+  productId: string | null;
+  planId: string | null;
   description: string;
   quantity: number;
   unitPrice: number;
@@ -27,5 +30,7 @@ export interface CreateSaleOutput {
   pendingBalance: number;
   items: CreateSaleItemOutput[];
   payments: CreateSalePaymentOutput[];
+  /** Membresías creadas por las líneas de plan (vacío si no hay plan). */
+  memberships: MembershipOutput[];
   createdAt: Date | null;
 }

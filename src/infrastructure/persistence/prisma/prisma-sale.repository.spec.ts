@@ -96,3 +96,93 @@ describe('PrismaSaleRepository.register', () => {
     expect(saved.paymentType).toBe(PaymentTypeEnum.INSTALLMENTS);
   });
 });
+
+describe('PrismaSaleRepository: líneas de plan y filtros', () => {
+  const PLAN_ID = '44444444-4444-4444-8444-444444444441';
+
+  function saleRecord(data: Record<string, unknown> = {}) {
+    return {
+      id: SALE_ID,
+      cashRegisterId: CASH_ID,
+      userId: USER_ID,
+      customerId: CUSTOMER_ID,
+      paymentType: 'CASH',
+      total: 80_000,
+      pendingBalance: 0,
+      status: 'PAID',
+      createdAt: new Date(),
+      updatedAt: new Date(),
+      cancelledAt: null,
+      cancelledById: null,
+      cancellationReason: null,
+      ...data,
+    };
+  }
+
+  it('una línea de plan se guarda con planId y sin productId', async () => {
+    const create = jest.fn<Promise<ReturnType<typeof saleRecord>>, [unknown]>(
+      async () => saleRecord(),
+    );
+    const repository = new PrismaSaleRepository({
+      sale: { create },
+    } as unknown as PrismaService);
+    const sale = Sale.create({
+      cashRegisterId: CASH_ID,
+      userId: USER_ID,
+      customerId: CUSTOMER_ID,
+      paymentType: PaymentTypeEnum.CASH,
+      total: 80_000,
+      pendingBalance: 0,
+      status: SaleStatusEnum.PAID,
+    }).getValue();
+
+    await repository.register(
+      sale,
+      [
+        {
+          planId: PLAN_ID,
+          description: 'Mensual',
+          quantity: 1,
+          unitPrice: 80_000,
+          subtotal: 80_000,
+        },
+      ],
+      [],
+    );
+
+    const args = create.mock.calls[0][0] as {
+      data: { details: { create: Array<Record<string, unknown>> } };
+    };
+    const [line] = args.data.details.create;
+    expect(line.planId).toBe(PLAN_ID);
+    expect(line.productId).toBeUndefined();
+  });
+
+  it('findAll filtra por cliente y estado y valida el UUID del cliente', async () => {
+    const findMany = jest.fn<Promise<ReturnType<typeof saleRecord>[]>, [unknown]>(
+      async () => [saleRecord()],
+    );
+    const repository = new PrismaSaleRepository({
+      sale: { findMany },
+    } as unknown as PrismaService);
+
+    await repository.findAll({
+      customerId: CUSTOMER_ID.toUpperCase(),
+      status: SaleStatusEnum.PENDING,
+      cashRegisterId: CASH_ID,
+    });
+
+    expect(findMany).toHaveBeenCalledWith({
+      where: {
+        customerId: CUSTOMER_ID,
+        status: 'PENDING',
+        cashRegisterId: CASH_ID,
+      },
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+    });
+
+    const invalid = await repository.findAll({ customerId: 'x' });
+    expect(invalid.getError().code).toBe('VALIDATION');
+    expect(findMany).toHaveBeenCalledTimes(1);
+  });
+});

@@ -1,12 +1,67 @@
 import { Result } from 'src/shared/result';
 import { Membership } from '../entities/membership.entity';
+import { MembershipStatusEnum } from '../enums/membership-status.enum';
 import { RepositoryError } from '../errors/repository.error';
 
+export interface MembershipFilters {
+  customerId?: string;
+  saleId?: string;
+  /**
+   * Estado EFECTIVO a la fecha `today` (obligatoria si se filtra por estado):
+   * - ACTIVE: `status = ACTIVE` y `endDate > today`.
+   * - EXPIRED: `status = EXPIRED`, o `ACTIVE` con `endDate <= today` (aún sin
+   *   marcar en BD).
+   * - CANCELLED: `status = CANCELLED`.
+   */
+  status?: MembershipStatusEnum;
+  today?: Date;
+}
+
+/**
+ * Las membresías solo se crean dentro de la transacción de una venta
+ * (`registerSale`); no hay alta suelta.
+ *
+ * Fechas: `@db.Date`, representadas como `Date` a las 00:00Z. `endDate` es
+ * exclusiva (la membresía cubre `[startDate, endDate)`).
+ */
 export interface MembershipRepository {
   create(membership: Membership): Promise<Result<Membership, RepositoryError>>;
-  findAll(): Promise<Result<Membership[], RepositoryError>>;
-  findAllByMemberId(
-    memberId: string,
+
+  findById(id: string): Promise<Result<Membership | null, RepositoryError>>;
+
+  /** Más reciente primero (`startDate` desc, `createdAt` desc). */
+  findAll(
+    filters?: MembershipFilters,
   ): Promise<Result<Membership[], RepositoryError>>;
-  findByDate(date: Date): Promise<Result<Membership, RepositoryError>>;
+
+  /**
+   * Marca EXPIRED, en UN solo `UPDATE`, las membresías `ACTIVE` con
+   * `endDate <= today` (opcionalmente solo las de un cliente). Las filas que
+   * otra transacción tenga bloqueadas se saltan (`SKIP LOCKED`): nunca espera
+   * ni puede entrar en deadlock; la lectura mapea igualmente el estado
+   * efectivo. Devuelve cuántas filas cambió.
+   */
+  expireOverdue(
+    today: Date,
+    customerId?: string,
+  ): Promise<Result<number, RepositoryError>>;
+
+  /**
+   * Mayor `endDate` entre las membresías `ACTIVE` del cliente con
+   * `endDate > today`. `null` si no tiene ninguna vigente o programada.
+   */
+  findLatestActiveEndDate(
+    customerId: string,
+    today: Date,
+  ): Promise<Result<Date | null, RepositoryError>>;
+
+  /**
+   * Bloquea la fila del cliente (`SELECT ... FOR NO KEY UPDATE`) hasta el
+   * commit/rollback. Debe llamarse DENTRO de la transacción de la venta y
+   * ANTES de leer sus membresías: dos ventas de plan simultáneas para el
+   * mismo cliente quedan serializadas y la segunda calcula su fecha de inicio
+   * con la membresía ya creada por la primera. Devuelve `false` si el cliente
+   * no existe.
+   */
+  lockCustomer(customerId: string): Promise<Result<boolean, RepositoryError>>;
 }

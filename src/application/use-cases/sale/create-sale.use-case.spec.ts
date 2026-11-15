@@ -113,11 +113,13 @@ function makeRepos(holder: { db: Db }) {
 
   return {
     userRepository: {
-      findById: jest.fn(async () => ok({ id: USER_ID } as never)),
+      findById: jest.fn(async () =>
+        ok({ id: USER_ID, isActive: true } as never),
+      ),
     },
     customerRepository: {
       findById: jest.fn(async (id: string) =>
-        ok(id === CUSTOMER_ID ? ({ id } as never) : null),
+        ok(id === CUSTOMER_ID ? ({ id, isActive: true } as never) : null),
       ),
     },
     cashRegisterRepository: {
@@ -241,6 +243,7 @@ describe('CreateCashSaleUseCase', () => {
     expect(out.items).toEqual([
       {
         productId: P1,
+        planId: null,
         description: 'Proteina',
         quantity: 2,
         unitPrice: 100_000,
@@ -248,6 +251,7 @@ describe('CreateCashSaleUseCase', () => {
       },
       {
         productId: P2,
+        planId: null,
         description: 'Creatina',
         quantity: 1,
         unitPrice: 50_000,

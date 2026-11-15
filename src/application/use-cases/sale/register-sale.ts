@@ -1,15 +1,22 @@
 import { ApplicationError } from 'src/application/errors/application.error';
+import { AuthErrorCode } from 'src/application/errors/error-codes';
 import {
   fromDomainError,
   fromRepositoryError,
 } from 'src/application/errors/error.mapper';
 import { SaleErrorCode } from 'src/application/errors/sale-error-codes';
+import { MembershipMapper } from 'src/application/mappers/membership.mapper';
 import { SaleMapper } from 'src/application/mappers/sale.mapper';
-import { UnitOfWork } from 'src/application/shared/unit-of-work';
+import {
+  UnitOfWork,
+  UnitOfWorkRepositories,
+} from 'src/application/shared/unit-of-work';
 import {
   InventoryMovement,
   InventoryMovementTypeEnum,
 } from 'src/domain/entities/inventory-movement.entity';
+import { MembershipPlan } from 'src/domain/entities/membership-plan.entity';
+import { Membership } from 'src/domain/entities/membership.entity';
 import {
   PaymentMethodEnum,
   PaymentTypeEnum,
@@ -17,17 +24,25 @@ import {
   SaleStatusEnum,
 } from 'src/domain/entities/sale.entity';
 import {
+  PlanSaleDetailDraft,
+  ProductSaleDetailDraft,
   SaleDetailDraft,
   SalePaymentDraft,
 } from 'src/domain/repositories/sale.repository';
 import { MAX_COP_AMOUNT } from 'src/domain/value-objects/money.vo';
+import { bogotaToday } from 'src/shared/bogota-date';
+import { UUID_PATTERN } from 'src/shared/constants';
 import { Result } from 'src/shared/result';
 import { applyStockDelta } from '../inventory-movement/apply-stock-delta';
+import { MembershipOutput } from '../membership/dtos/membership.output';
 import { CreateSaleItemInput } from './dtos/create-sale.input';
 import { CreateSaleOutput } from './dtos/create-sale.output';
 
 /** Longitud de `SaleDetail.description` (VARCHAR(150)). */
 const MAX_DESCRIPTION_LENGTH = 150;
+
+/** Máximo de líneas de plan por venta (decisión de producto). */
+const MAX_PLAN_LINES = 1;
 
 /** Pago calculado a partir del total que fija el servidor. */
 export interface ResolvedSalePayments {
@@ -37,6 +52,8 @@ export interface ResolvedSalePayments {
 }
 
 export interface RegisterSaleCommand {
+  /** Instante de la venta; fija el "hoy" (Bogotá) de las membresías. */
+  now: Date;
   userId: string;
   cashRegisterId: string;
   customerId: string | null;
@@ -49,20 +66,35 @@ export interface RegisterSaleCommand {
   resolvePayments(total: number): ResolvedSalePayments;
 }
 
+interface NormalizedItems {
+  /** Ordenados por `productId` (orden de bloqueo estable). */
+  products: Array<{ productId: string; quantity: number }>;
+  plans: Array<{ planId: string }>;
+}
+
 /**
- * Registra una venta completa en UNA transacción:
+ * Registra una venta completa en UNA transacción.
  *
- * 1. Bloquea la caja con `FOR SHARE` (si no está OPEN -> CONFLICT). Esto
- *    impide vender en una caja cerrada y serializa la venta con el cierre.
- * 2. Carga cada producto (NOT_FOUND / inactivo -> CONFLICT) y calcula
- *    `unitPrice`, `subtotal` y `total` con el precio de la BD. Cualquier total
- *    enviado por el cliente se ignora.
- * 3. Valida rango del total y pagos ANTES de la primera escritura.
- * 4. Descuenta stock (UPDATE condicionado) en orden de `productId`, para que
- *    ventas concurrentes con productos en común tomen los bloqueos en el mismo
- *    orden y no hagan deadlock.
- * 5. Crea Sale + SaleDetail + Payment(s) y un movimiento SALE (cantidad
- *    negativa, con `saleId`) por línea.
+ * Antes de la transacción: valida las líneas (producto XOR plan, sin
+ * repetidos, máximo un plan) y que una venta con plan traiga cliente.
+ *
+ * Orden de lecturas/bloqueos dentro de la transacción (importante para la
+ * concurrencia; debe ser el mismo en todos los flujos):
+ * 1. Usuario autenticado: debe existir y estar activo (sin bloqueo).
+ * 2. Caja: `FOR SHARE` (si no está OPEN -> CONFLICT). Serializa con el cierre.
+ * 3. Cliente: si hay línea de plan, `FOR NO KEY UPDATE` sobre su fila
+ *    (serializa dos ventas de plan del mismo cliente) y luego se lee (existe,
+ *    activo). Sin plan solo se lee.
+ * 4. Planes (precio/nombre/duración de la BD; inactivo -> CONFLICT).
+ * 5. Membresías del cliente: `expireOverdue(hoy, cliente)` y mayor `endDate`
+ *    ACTIVE vigente -> fecha de inicio de la nueva (renovación encadenada) u
+ *    hoy en Bogotá.
+ * 6. Productos (precio de la BD; inexistente -> NOT_FOUND, inactivo ->
+ *    CONFLICT). Total = productos + planes; se valida rango y pagos ANTES de
+ *    la primera escritura.
+ * 7. Escrituras: stock en orden de `productId` (solo productos), venta +
+ *    detalle + pagos, un movimiento SALE por línea de producto, y una
+ *    membresía ACTIVE (con `saleId`) por línea de plan.
  *
  * Todo fallo LANZA dentro de `unitOfWork.execute`, de modo que se hace
  * rollback completo (el UnitOfWork solo revierte si el callback lanza).
@@ -71,169 +103,236 @@ export async function registerSale(
   unitOfWork: UnitOfWork,
   command: RegisterSaleCommand,
 ): Promise<Result<CreateSaleOutput, ApplicationError>> {
-  const transactionResult = await unitOfWork.execute(
-    async ({
+  let items: NormalizedItems;
+  try {
+    items = normalizeItems(command.items);
+  } catch (error) {
+    return Result.fail(error as ApplicationError);
+  }
+
+  if (items.plans.length > 0 && command.customerId === null) {
+    return Result.fail(
+      ApplicationError.validation(
+        'Una venta con plan de membresía requiere un cliente (customerId)',
+        SaleErrorCode.CUSTOMER_REQUIRED_FOR_PLAN,
+      ),
+    );
+  }
+
+  const today = bogotaToday(command.now);
+
+  const transactionResult = await unitOfWork.execute(async (repos) => {
+    const {
       userRepository,
-      customerRepository,
       cashRegisterRepository,
       productRepository,
       saleRepository,
       inventoryMovementRepository,
-    }) => {
-      // --- Usuario autenticado --------------------------------------------
-      const userResult = await userRepository.findById(command.userId);
-      if (userResult.isFailure()) {
-        throw fromRepositoryError(userResult.getError());
-      }
-      const user = userResult.getValue();
-      if (user === null || user === undefined) {
-        throw ApplicationError.notFound('Usuario no encontrado');
-      }
+      membershipRepository,
+    } = repos;
 
-      // --- Caja: bloqueo compartido mientras dure la venta -----------------
-      const lockResult = await cashRegisterRepository.lockOpenForSale(
-        command.cashRegisterId,
+    // --- 1. Usuario autenticado ------------------------------------------
+    const userResult = await userRepository.findById(command.userId);
+    if (userResult.isFailure()) {
+      throw fromRepositoryError(userResult.getError());
+    }
+    const user = userResult.getValue();
+    if (user === null || user === undefined || user.id === null) {
+      throw ApplicationError.notFound(
+        'Usuario no encontrado',
+        SaleErrorCode.USER_NOT_FOUND,
       );
-      if (lockResult.isFailure()) {
-        throw fromRepositoryError(lockResult.getError());
+    }
+    if (!user.isActive) {
+      throw ApplicationError.forbidden(
+        'La cuenta está desactivada',
+        AuthErrorCode.INACTIVE_ACCOUNT,
+      );
+    }
+
+    // --- 2. Caja: bloqueo compartido mientras dure la venta ---------------
+    const lockResult = await cashRegisterRepository.lockOpenForSale(
+      command.cashRegisterId,
+    );
+    if (lockResult.isFailure()) {
+      throw fromRepositoryError(lockResult.getError());
+    }
+    if (!lockResult.getValue()) {
+      throw ApplicationError.conflict(
+        'La caja está cerrada o no existe',
+        SaleErrorCode.CASH_REGISTER_NOT_OPEN,
+      );
+    }
+
+    // --- 3. Cliente (bloqueado si la venta incluye un plan) ---------------
+    const customerId = await loadCustomer(
+      repos,
+      command.customerId,
+      items.plans.length > 0,
+    );
+
+    // --- 4. Planes ---------------------------------------------------------
+    const plans: MembershipPlan[] = [];
+    for (const item of items.plans) {
+      plans.push(await loadPlan(repos, item.planId));
+    }
+
+    // --- 5. Fecha de inicio de la membresía (renovación) -------------------
+    let membershipStart: Date | null = null;
+    if (plans.length > 0) {
+      membershipStart = await resolveMembershipStart(
+        repos,
+        customerId as string,
+        today,
+      );
+    }
+
+    // --- 6. Productos: precio y nombre salen de la BD ---------------------
+    const productDetails: ProductSaleDetailDraft[] = [];
+    for (const item of items.products) {
+      const productResult = await productRepository.findById(item.productId);
+      if (productResult.isFailure()) {
+        throw fromRepositoryError(productResult.getError());
       }
-      if (!lockResult.getValue()) {
+      const product = productResult.getValue();
+      if (product === null || product === undefined) {
+        throw ApplicationError.notFound(
+          'Producto no encontrado',
+          SaleErrorCode.PRODUCT_NOT_FOUND,
+          { productId: item.productId },
+        );
+      }
+      if (!product.isActive) {
         throw ApplicationError.conflict(
-          'La caja está cerrada o no existe',
-          SaleErrorCode.CASH_REGISTER_NOT_OPEN,
+          `El producto "${product.name}" está inactivo y no se puede vender`,
+          SaleErrorCode.PRODUCT_INACTIVE,
+          { productId: product.id },
         );
       }
 
-      // --- Cliente ---------------------------------------------------------
-      if (command.customerId !== null) {
-        const customerResult = await customerRepository.findById(
-          command.customerId,
-        );
-        if (customerResult.isFailure()) {
-          throw fromRepositoryError(customerResult.getError());
-        }
-        const customer = customerResult.getValue();
-        if (customer === null || customer === undefined) {
-          throw ApplicationError.notFound('Cliente no encontrado');
-        }
-      }
-
-      // --- Líneas: precio y nombre salen de la BD -------------------------
-      const items = normalizeItems(command.items);
-      const details: SaleDetailDraft[] = [];
-
-      for (const item of items) {
-        const productResult = await productRepository.findById(item.productId);
-        if (productResult.isFailure()) {
-          throw fromRepositoryError(productResult.getError());
-        }
-        const product = productResult.getValue();
-        if (product === null || product === undefined) {
-          throw ApplicationError.notFound(
-            'Producto no encontrado',
-            SaleErrorCode.PRODUCT_NOT_FOUND,
-            { productId: item.productId },
-          );
-        }
-        if (!product.isActive) {
-          throw ApplicationError.conflict(
-            `El producto "${product.name}" está inactivo y no se puede vender`,
-            SaleErrorCode.PRODUCT_INACTIVE,
-            { productId: product.id },
-          );
-        }
-
-        const unitPrice = product.price;
-        details.push({
-          productId: product.id,
-          description: truncate(product.name, MAX_DESCRIPTION_LENGTH),
-          quantity: item.quantity,
-          unitPrice,
-          subtotal: unitPrice * item.quantity,
-        });
-      }
-
-      // `price * quantity` puede superar int4: se valida ANTES de escribir.
-      const total = details.reduce((sum, detail) => sum + detail.subtotal, 0);
-      if (
-        !Number.isSafeInteger(total) ||
-        total <= 0 ||
-        total > MAX_COP_AMOUNT ||
-        details.some((detail) => detail.subtotal > MAX_COP_AMOUNT)
-      ) {
-        throw ApplicationError.validation(
-          `El total de la venta debe estar entre 1 y ${MAX_COP_AMOUNT} pesos`,
-          SaleErrorCode.TOTAL_OUT_OF_RANGE,
-          { total },
-        );
-      }
-
-      const resolved = command.resolvePayments(total);
-
-      const saleResult = Sale.create({
-        cashRegisterId: command.cashRegisterId,
-        userId: user.id,
-        customerId: command.customerId,
-        paymentType: command.paymentType,
-        total,
-        pendingBalance: resolved.pendingBalance,
-        status: resolved.status,
+      const unitPrice = product.price;
+      productDetails.push({
+        productId: product.id,
+        description: truncate(product.name, MAX_DESCRIPTION_LENGTH),
+        quantity: item.quantity,
+        unitPrice,
+        subtotal: unitPrice * item.quantity,
       });
-      if (saleResult.isFailure()) {
-        throw fromDomainError(saleResult.getError());
-      }
-      const sale = saleResult.getValue();
+    }
 
-      const payments: SalePaymentDraft[] = resolved.payments.map((payment) => ({
-        cashRegisterId: sale.cashRegisterId,
-        userId: user.id,
-        amount: payment.amount,
-        method: payment.method,
-      }));
+    const planDetails: PlanSaleDetailDraft[] = plans.map((plan) => ({
+      planId: plan.id as string,
+      description: truncate(plan.name, MAX_DESCRIPTION_LENGTH),
+      quantity: 1,
+      unitPrice: plan.price,
+      subtotal: plan.price,
+    }));
 
-      // --- Escrituras ------------------------------------------------------
-      // Stock primero, en orden de productId (orden de bloqueo estable).
-      for (const detail of details) {
-        await applyStockDelta(
-          productRepository,
-          detail.productId,
-          -detail.quantity,
-        );
-      }
+    const details: SaleDetailDraft[] = [...productDetails, ...planDetails];
 
-      const savedResult = await saleRepository.register(
-        sale,
-        details,
-        payments,
+    // `price * quantity` puede superar int4: se valida ANTES de escribir.
+    const total = details.reduce((sum, detail) => sum + detail.subtotal, 0);
+    if (
+      !Number.isSafeInteger(total) ||
+      total <= 0 ||
+      total > MAX_COP_AMOUNT ||
+      details.some((detail) => detail.subtotal > MAX_COP_AMOUNT)
+    ) {
+      throw ApplicationError.validation(
+        `El total de la venta debe estar entre 1 y ${MAX_COP_AMOUNT} pesos`,
+        SaleErrorCode.TOTAL_OUT_OF_RANGE,
+        { total },
       );
-      if (savedResult.isFailure()) {
-        throw fromRepositoryError(savedResult.getError());
+    }
+
+    const resolved = command.resolvePayments(total);
+
+    const saleResult = Sale.create({
+      cashRegisterId: command.cashRegisterId,
+      userId: user.id,
+      customerId,
+      paymentType: command.paymentType,
+      total,
+      pendingBalance: resolved.pendingBalance,
+      status: resolved.status,
+    });
+    if (saleResult.isFailure()) {
+      throw fromDomainError(saleResult.getError());
+    }
+    const sale = saleResult.getValue();
+
+    const payments: SalePaymentDraft[] = resolved.payments.map((payment) => ({
+      cashRegisterId: sale.cashRegisterId,
+      userId: user.id,
+      amount: payment.amount,
+      method: payment.method,
+    }));
+
+    // --- 7. Escrituras ----------------------------------------------------
+    // Stock primero, en orden de productId (orden de bloqueo estable). Las
+    // líneas de plan no tocan stock.
+    for (const detail of productDetails) {
+      await applyStockDelta(
+        productRepository,
+        detail.productId,
+        -detail.quantity,
+      );
+    }
+
+    const savedResult = await saleRepository.register(sale, details, payments);
+    if (savedResult.isFailure()) {
+      throw fromRepositoryError(savedResult.getError());
+    }
+    const saved = savedResult.getValue();
+
+    for (const detail of productDetails) {
+      const movementResult = InventoryMovement.create({
+        productId: detail.productId,
+        userId: user.id,
+        saleId: saved.id,
+        type: InventoryMovementTypeEnum.SALE,
+        quantity: -detail.quantity,
+      });
+      if (movementResult.isFailure()) {
+        throw fromDomainError(movementResult.getError());
       }
-      const saved = savedResult.getValue();
 
-      for (const detail of details) {
-        const movementResult = InventoryMovement.create({
-          productId: detail.productId,
-          userId: user.id,
-          saleId: saved.id,
-          type: InventoryMovementTypeEnum.SALE,
-          quantity: -detail.quantity,
-        });
-        if (movementResult.isFailure()) {
-          throw fromDomainError(movementResult.getError());
-        }
+      const movementSaved = await inventoryMovementRepository.create(
+        movementResult.getValue(),
+      );
+      if (movementSaved.isFailure()) {
+        throw fromRepositoryError(movementSaved.getError());
+      }
+    }
 
-        const movementSaved = await inventoryMovementRepository.create(
-          movementResult.getValue(),
-        );
-        if (movementSaved.isFailure()) {
-          throw fromRepositoryError(movementSaved.getError());
-        }
+    // Máximo un plan por venta, así que no hay encadenado dentro de la venta.
+    const memberships: MembershipOutput[] = [];
+    for (const plan of plans) {
+      const membershipResult = Membership.create({
+        customerId: customerId as string,
+        planId: plan.id as string,
+        saleId: saved.id as string,
+        startDate: membershipStart as Date,
+        durationDays: plan.durationDays,
+        durationMonths: plan.durationMonths,
+      });
+      if (membershipResult.isFailure()) {
+        throw fromDomainError(membershipResult.getError());
       }
 
-      return SaleMapper.toResponseDTO(saved, details, payments);
-    },
-  );
+      const membershipSaved = await membershipRepository.create(
+        membershipResult.getValue(),
+      );
+      if (membershipSaved.isFailure()) {
+        throw fromRepositoryError(membershipSaved.getError());
+      }
+      memberships.push(
+        MembershipMapper.toResponseDTO(membershipSaved.getValue(), today),
+      );
+    }
+
+    return SaleMapper.toResponseDTO(saved, details, payments, memberships);
+  });
 
   if (transactionResult.isFailure()) {
     const error = transactionResult.getError();
@@ -253,39 +352,198 @@ export async function registerSale(
 }
 
 /**
- * Normaliza ids, rechaza productos repetidos (defensa en profundidad: el
- * esquema HTTP ya los rechaza) y ordena por `productId`.
+ * Bloquea (si `lock`) y lee el cliente. Devuelve su id normalizado o `null`
+ * si la venta no tiene cliente.
  */
-function normalizeItems(items: CreateSaleItemInput[]): CreateSaleItemInput[] {
-  if (!Array.isArray(items) || items.length === 0) {
-    throw ApplicationError.validation(
-      'La venta debe tener al menos un producto',
-    );
+async function loadCustomer(
+  { customerRepository, membershipRepository }: UnitOfWorkRepositories,
+  rawCustomerId: string | null,
+  lock: boolean,
+): Promise<string | null> {
+  if (rawCustomerId === null) {
+    return null;
   }
+  const customerId = rawCustomerId.trim().toLowerCase();
 
-  const normalized = items.map((item) => ({
-    productId: String(item.productId).trim().toLowerCase(),
-    quantity: item.quantity,
-  }));
-
-  const ids = new Set(normalized.map((item) => item.productId));
-  if (ids.size !== normalized.length) {
-    throw ApplicationError.validation(
-      'No se puede repetir un producto en la venta',
-    );
-  }
-
-  for (const item of normalized) {
-    if (!Number.isInteger(item.quantity) || item.quantity < 1) {
-      throw ApplicationError.validation(
-        'La cantidad de cada producto debe ser un entero mayor que cero',
-      );
+  if (lock) {
+    const lockResult = await membershipRepository.lockCustomer(customerId);
+    if (lockResult.isFailure()) {
+      throw fromRepositoryError(lockResult.getError());
+    }
+    if (!lockResult.getValue()) {
+      throw customerNotFound();
     }
   }
 
-  return normalized.sort((a, b) =>
+  const customerResult = await customerRepository.findById(customerId);
+  if (customerResult.isFailure()) {
+    throw fromRepositoryError(customerResult.getError());
+  }
+  const customer = customerResult.getValue();
+  if (customer === null || customer === undefined) {
+    throw customerNotFound();
+  }
+  if (!customer.isActive) {
+    throw ApplicationError.conflict(
+      'El cliente está inactivo y no se le puede vender',
+      SaleErrorCode.CUSTOMER_INACTIVE,
+      { customerId },
+    );
+  }
+
+  return customerId;
+}
+
+function customerNotFound(): ApplicationError {
+  return ApplicationError.notFound(
+    'Cliente no encontrado',
+    SaleErrorCode.CUSTOMER_NOT_FOUND,
+  );
+}
+
+async function loadPlan(
+  { membershipPlanRepository }: UnitOfWorkRepositories,
+  planId: string,
+): Promise<MembershipPlan> {
+  const planResult = await membershipPlanRepository.findById(planId);
+  if (planResult.isFailure()) {
+    throw fromRepositoryError(planResult.getError());
+  }
+  // `findById` devuelve null si no existe (su tipo no lo refleja).
+  const plan = planResult.getValue() as MembershipPlan | null;
+  if (plan === null || plan === undefined || plan.id === null) {
+    throw ApplicationError.notFound(
+      'Plan de membresía no encontrado',
+      SaleErrorCode.PLAN_NOT_FOUND,
+      { planId },
+    );
+  }
+  if (!plan.isActive) {
+    throw ApplicationError.conflict(
+      `El plan "${plan.name}" está inactivo y no se puede vender`,
+      SaleErrorCode.PLAN_INACTIVE,
+      { planId: plan.id },
+    );
+  }
+
+  return plan;
+}
+
+/**
+ * Expira las vencidas del cliente y devuelve la fecha de inicio de la nueva
+ * membresía: el mayor `endDate` (exclusivo) de sus ACTIVE vigentes, o hoy.
+ * Requiere el cliente ya bloqueado.
+ */
+async function resolveMembershipStart(
+  { membershipRepository }: UnitOfWorkRepositories,
+  customerId: string,
+  today: Date,
+): Promise<Date> {
+  const expireResult = await membershipRepository.expireOverdue(
+    today,
+    customerId,
+  );
+  if (expireResult.isFailure()) {
+    throw fromRepositoryError(expireResult.getError());
+  }
+
+  const latestResult = await membershipRepository.findLatestActiveEndDate(
+    customerId,
+    today,
+  );
+  if (latestResult.isFailure()) {
+    throw fromRepositoryError(latestResult.getError());
+  }
+  const latest = latestResult.getValue();
+
+  return latest !== null &&
+    latest !== undefined &&
+    latest.getTime() > today.getTime()
+    ? latest
+    : today;
+}
+
+/**
+ * Separa líneas de producto y de plan, normaliza ids y valida (defensa en
+ * profundidad: el esquema HTTP ya lo rechaza):
+ * - cada línea es producto XOR plan;
+ * - productos: cantidad entera >= 1, sin repetidos;
+ * - planes: cantidad 1 (u omitida), máximo `MAX_PLAN_LINES`.
+ * Lanza `ApplicationError` VALIDATION con `SALE_INVALID_ITEMS`.
+ */
+function normalizeItems(items: CreateSaleItemInput[]): NormalizedItems {
+  if (!Array.isArray(items) || items.length === 0) {
+    throw invalidItems('La venta debe tener al menos una línea');
+  }
+
+  const products: NormalizedItems['products'] = [];
+  const plans: NormalizedItems['plans'] = [];
+
+  for (const raw of items as unknown[]) {
+    if (typeof raw !== 'object' || raw === null) {
+      throw invalidItems('Cada línea de la venta debe ser un objeto');
+    }
+    const item = raw as {
+      productId?: unknown;
+      planId?: unknown;
+      quantity?: unknown;
+    };
+    const hasProduct = item.productId !== undefined && item.productId !== null;
+    const hasPlan = item.planId !== undefined && item.planId !== null;
+
+    if (hasProduct === hasPlan) {
+      throw invalidItems(
+        'Cada línea debe indicar un producto (productId) o un plan (planId), no ambos',
+      );
+    }
+
+    if (hasProduct) {
+      const productId = normalizeUuid(item.productId, 'producto');
+      if (
+        typeof item.quantity !== 'number' ||
+        !Number.isInteger(item.quantity) ||
+        item.quantity < 1
+      ) {
+        throw invalidItems(
+          'La cantidad de cada producto debe ser un entero mayor que cero',
+        );
+      }
+      products.push({ productId, quantity: item.quantity });
+      continue;
+    }
+
+    const planId = normalizeUuid(item.planId, 'plan');
+    if (item.quantity !== undefined && item.quantity !== 1) {
+      throw invalidItems('La cantidad de un plan de membresía es siempre 1');
+    }
+    plans.push({ planId });
+  }
+
+  if (new Set(products.map((p) => p.productId)).size !== products.length) {
+    throw invalidItems('No se puede repetir un producto en la venta');
+  }
+  if (plans.length > MAX_PLAN_LINES) {
+    throw invalidItems('Solo se puede vender un plan de membresía por venta');
+  }
+
+  products.sort((a, b) =>
     a.productId < b.productId ? -1 : a.productId > b.productId ? 1 : 0,
   );
+
+  return { products, plans };
+}
+
+function normalizeUuid(value: unknown, label: string): string {
+  const normalized =
+    typeof value === 'string' ? value.trim().toLowerCase() : '';
+  if (!UUID_PATTERN.test(normalized)) {
+    throw invalidItems(`El ID del ${label} no es un UUID válido`);
+  }
+  return normalized;
+}
+
+function invalidItems(message: string): ApplicationError {
+  return ApplicationError.validation(message, SaleErrorCode.INVALID_ITEMS);
 }
 
 /** Recorta por puntos de código (PostgreSQL cuenta caracteres, no UTF-16). */

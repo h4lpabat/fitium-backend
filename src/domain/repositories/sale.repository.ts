@@ -3,30 +3,45 @@ import {
   PaymentMethodEnum,
   PaymentTypeEnum,
   Sale,
+  SaleStatusEnum,
 } from '../entities/sale.entity';
 import { RepositoryError } from '../errors/repository.error';
 
 export interface SaleFilters {
   cashRegisterId?: string;
+  customerId?: string;
   type?: PaymentTypeEnum;
+  status?: SaleStatusEnum;
   startDate?: Date;
   endDate?: Date;
 }
 
-/**
- * Línea de detalle de una venta, ya calculada por la aplicación con el precio
- * vigente en BD. `description` es un snapshot del nombre del producto.
- *
- * Por ahora solo hay líneas de producto: `SaleDetail.planId` queda sin usar
- * mientras el módulo de membresías siga deshabilitado.
- */
-export interface SaleDetailDraft {
-  productId: string;
+interface SaleDetailDraftBase {
+  /** Snapshot del nombre del producto o del plan al momento de la venta. */
   description: string;
   quantity: number;
   unitPrice: number;
   subtotal: number;
 }
+
+/** Línea de producto: descuenta stock y genera movimiento de inventario. */
+export interface ProductSaleDetailDraft extends SaleDetailDraftBase {
+  productId: string;
+  planId?: undefined;
+}
+
+/** Línea de plan de membresía: cantidad 1, no toca stock. */
+export interface PlanSaleDetailDraft extends SaleDetailDraftBase {
+  planId: string;
+  productId?: undefined;
+}
+
+/**
+ * Línea de detalle de una venta, ya calculada por la aplicación con el precio
+ * vigente en BD. Cada línea es un producto O un plan (nunca ambos), igual que
+ * `SaleDetail.productId` / `SaleDetail.planId` en el schema.
+ */
+export type SaleDetailDraft = ProductSaleDetailDraft | PlanSaleDetailDraft;
 
 /** Pago recibido al registrar la venta. */
 export interface SalePaymentDraft {

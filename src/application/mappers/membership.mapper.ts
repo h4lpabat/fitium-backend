@@ -1,18 +1,43 @@
 import { Membership } from 'src/domain/entities/membership.entity';
-import { CreateMembershipOutput } from '../use-cases/membership/dtos/create-membership.output';
+import { MembershipStatusEnum } from 'src/domain/enums/membership-status.enum';
+import { toDateOnlyString } from 'src/shared/bogota-date';
+import { MembershipOutput } from '../use-cases/membership/dtos/membership.output';
 
 export class MembershipMapper {
-  static toResponseDTO(membership: Membership): CreateMembershipOutput {
+  /**
+   * @param today Día de calendario de Bogotá a las 00:00Z (`bogotaToday()`).
+   *   Una membresía ACTIVE con `endDate <= today` se devuelve como EXPIRED
+   *   aunque la BD aún no la haya marcado.
+   */
+  static toResponseDTO(membership: Membership, today: Date): MembershipOutput {
     if (!membership.isPersisted()) {
-      throw new Error('El plan de membresía no ha sido persistido');
+      throw new Error('La membresía no ha sido persistida');
     }
 
     return {
       id: membership.id as string,
       customerId: membership.customerId,
       planId: membership.planId,
-      startDate: membership.startDate,
-      endDate: membership.endDate,
+      saleId: membership.saleId,
+      startDate: toDateOnlyString(membership.startDate),
+      endDate: toDateOnlyString(membership.endDate),
+      status: MembershipMapper.effectiveStatus(membership, today),
+      isCurrent: membership.isActive(today),
+      createdAt: membership.createdAt,
     };
+  }
+
+  static effectiveStatus(
+    membership: Membership,
+    today: Date,
+  ): MembershipStatusEnum {
+    if (
+      membership.status === MembershipStatusEnum.ACTIVE &&
+      membership.endDate.getTime() <= today.getTime()
+    ) {
+      return MembershipStatusEnum.EXPIRED;
+    }
+
+    return membership.status;
   }
 }

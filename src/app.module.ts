@@ -14,6 +14,7 @@ import { InventoryMovementModule } from './api/modules/inventory-movement.module
 import { SaleModule } from './api/modules/sale.module';
 import { PaymentModule } from './api/modules/payment.module';
 import { SaleItemModule } from './api/modules/sale-item.module';
+import { MembershipModule } from './api/modules/membership.module';
 
 @Module({
   imports: [
@@ -31,6 +32,7 @@ import { SaleItemModule } from './api/modules/sale-item.module';
     SaleModule,
     PaymentModule,
     SaleItemModule,
+    MembershipModule,
   ],
   providers: [
     {
