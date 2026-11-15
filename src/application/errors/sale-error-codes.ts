@@ -36,6 +36,17 @@ export const SaleErrorCode = {
   CREATE_FAILED: 'SALE_CREATE_FAILED',
   /** Fallo inesperado consultando ventas. */
   FIND_FAILED: 'SALE_FIND_FAILED',
+  /**
+   * Anulación: la caja de la venta (`sale.cashRegisterId`) ya no está abierta.
+   * Solo se anula mientras su caja siga abierta.
+   */
+  CASH_REGISTER_CLOSED: 'SALE_CASH_REGISTER_CLOSED',
+  /** Anulación: la venta ya estaba anulada. */
+  ALREADY_CANCELLED: 'SALE_ALREADY_CANCELLED',
+  /** Anulación: el motivo no cumple las reglas del dominio. */
+  INVALID_CANCELLATION_REASON: 'SALE_INVALID_CANCELLATION_REASON',
+  /** Fallo inesperado anulando la venta. */
+  CANCEL_FAILED: 'SALE_CANCEL_FAILED',
 } as const;
 
 export type SaleErrorCode = (typeof SaleErrorCode)[keyof typeof SaleErrorCode];

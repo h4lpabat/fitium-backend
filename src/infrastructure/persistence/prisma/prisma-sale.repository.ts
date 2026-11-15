@@ -107,6 +107,11 @@ export class PrismaSaleRepository implements SaleRepository {
           total: sale.total,
           pendingBalance: sale.pendingBalance,
           status: sale.status,
+          // Sin estos campos la cancelación quedaría a medias en BD
+          // (status CANCELLED sin quién/cuándo/por qué).
+          cancelledAt: sale.cancelledAt,
+          cancelledById: sale.cancelledById,
+          cancellationReason: sale.cancellationReason,
         },
       });
     } catch (error) {

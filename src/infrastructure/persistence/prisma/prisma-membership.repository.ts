@@ -272,6 +272,49 @@ export class PrismaMembershipRepository implements MembershipRepository {
     return Result.ok(Array.isArray(rows) && rows.length > 0);
   }
 
+  async cancelActiveBySaleId(
+    saleId: string,
+    today: Date,
+  ): Promise<Result<number, RepositoryError>> {
+    // Validar antes de escribir: una sentencia fallida aborta la transacción.
+    const idResult = this.validateId(saleId, 'saleId', 'update');
+    if (idResult.isFailure()) {
+      return Result.fail(idResult.getError());
+    }
+    if (!(today instanceof Date) || Number.isNaN(today.getTime())) {
+      return Result.fail(this.invalidDate('update'));
+    }
+
+    let affected: number;
+
+    try {
+      // UN solo UPDATE con la precondición en el WHERE: una membresía que
+      // otra transacción acabe de marcar EXPIRED no se pisa. Prisma mantiene
+      // `updated_at` (@updatedAt) también en updateMany.
+      const result = await this._client.membership.updateMany({
+        where: {
+          saleId: idResult.getValue(),
+          status: MembershipStatus.ACTIVE,
+          endDate: { gt: today },
+        },
+        data: { status: MembershipStatus.CANCELLED },
+      });
+      affected = result.count;
+    } catch (error) {
+      return this.failure(
+        error,
+        'Error cancelando las membresías de la venta',
+        {
+          entity: MEMBERSHIP_ENTITY,
+          field: 'saleId',
+          operation: 'update',
+        },
+      );
+    }
+
+    return Result.ok(Number(affected));
+  }
+
   // ==========================================================================
   // Helpers
   // ==========================================================================
