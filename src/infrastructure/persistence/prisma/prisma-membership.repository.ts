@@ -178,12 +178,18 @@ export class PrismaMembershipRepository implements MembershipRepository {
       // esperar filas que otra transacción tenga bloqueadas (p. ej. otra
       // expiración concurrente): no hay espera ni ciclo de bloqueos posible.
       // `updated_at` se fija a mano porque @updatedAt solo lo mantiene el
-      // cliente de Prisma en sus propios update. Fecha como texto ISO con
-      // `::date` para que el driver no la convierta con la zona del servidor.
+      // cliente de Prisma en sus propios update. NO se usa NOW(): la columna
+      // es TIMESTAMP sin zona y NOW() se escribiría con el TimeZone de la
+      // sesión (p. ej. America/Bogota), mientras Prisma escribe en UTC. El
+      // instante va como parámetro: el adaptador pg lo serializa en UTC sin
+      // desfase y `::timestamp` evita que PostgreSQL lo reinterprete con la
+      // zona de la sesión. Fecha de corte como texto ISO con `::date` para
+      // que el driver no la convierta con la zona del servidor.
+      const now = new Date();
       affected = await this._client.$executeRaw`
         UPDATE "memberships"
         SET "status" = 'EXPIRED'::"membership_status",
-            "updated_at" = NOW()
+            "updated_at" = ${now}::timestamp
         WHERE "id" IN (
           SELECT "id"
           FROM "memberships"

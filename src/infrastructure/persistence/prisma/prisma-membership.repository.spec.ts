@@ -49,7 +49,23 @@ describe('PrismaMembershipRepository', () => {
     expect(text).toContain(`"status" = 'ACTIVE'`);
     expect(text).toContain('"end_date" <= ?::date');
     expect(text).toContain('FOR UPDATE SKIP LOCKED');
-    expect(values[0]).toBe('2026-11-14');
+    expect(values[1]).toBe('2026-11-14');
+  });
+
+  it('expireOverdue fija updated_at con el instante actual como parámetro (UTC, como Prisma), no con NOW()', async () => {
+    jest.useFakeTimers({ now: new Date('2026-11-15T02:30:00.000Z') });
+    try {
+      const { client, repository } = setup();
+
+      await repository.expireOverdue(TODAY);
+
+      const { text, values } = sqlOf(client.$executeRaw.mock.calls[0]);
+      expect(text).not.toContain('NOW()');
+      expect(text).toContain('"updated_at" = ?::timestamp');
+      expect(values[0]).toEqual(new Date('2026-11-15T02:30:00.000Z'));
+    } finally {
+      jest.useRealTimers();
+    }
   });
 
   it('expireOverdue por cliente añade el filtro parametrizado', async () => {
@@ -58,7 +74,7 @@ describe('PrismaMembershipRepository', () => {
     await repository.expireOverdue(TODAY, CUSTOMER_ID.toUpperCase());
 
     const { values } = sqlOf(client.$executeRaw.mock.calls[0]);
-    const filter = values[1] as Prisma.Sql;
+    const filter = values[2] as Prisma.Sql;
     expect(filter.sql).toContain('"customer_id" = ');
     expect(filter.values).toEqual([CUSTOMER_ID]);
   });
