@@ -162,12 +162,14 @@ describe('Consultas de membresías', () => {
     });
   });
 
-  it('por id: devuelve la membresía con estado efectivo; 404 si no existe', async () => {
-    const { byId, calls } = setup();
+  it('por id: devuelve la membresía con estado efectivo SIN el UPDATE global de expiración; 404 si no existe', async () => {
+    const { byId, calls, repos } = setup();
 
     const found = await byId.execute(M_OVERDUE);
+    // Quedó ACTIVE en BD y vencida: el mapper la devuelve como EXPIRED.
     expect(found.getValue().status).toBe(MembershipStatusEnum.EXPIRED);
-    expect(calls.slice(0, 2)).toEqual(['expire', 'findById']);
+    expect(calls).toEqual(['findById']);
+    expect(repos.membershipRepository.expireOverdue).not.toHaveBeenCalled();
 
     const missing = await byId.execute(M_CURRENT);
     expect(missing.getError().kind).toBe('NOT_FOUND');

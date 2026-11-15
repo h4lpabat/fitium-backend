@@ -8,6 +8,10 @@ import { Result } from 'src/shared/result';
 import { MembershipOutput } from './dtos/membership.output';
 import { toMembershipQueryResult } from './membership-query-result';
 
+/**
+ * Una membresía por id, con su estado EFECTIVO a hoy (Bogotá). Solo lectura:
+ * no marca EXPIRED en BD (eso lo hacen el listado y la venta de plan).
+ */
 export class FindByIdMembershipUseCase {
   constructor(
     private readonly unitOfWork: UnitOfWork,
@@ -21,11 +25,8 @@ export class FindByIdMembershipUseCase {
 
     const transactionResult = await this.unitOfWork.execute(
       async ({ membershipRepository }) => {
-        const expireResult = await membershipRepository.expireOverdue(today);
-        if (expireResult.isFailure()) {
-          throw fromRepositoryError(expireResult.getError());
-        }
-
+        // Sin `expireOverdue`: sería un UPDATE de toda la tabla para leer una
+        // fila. El mapper ya devuelve el estado efectivo de hoy (Bogotá).
         const membershipResult = await membershipRepository.findById(id);
         if (membershipResult.isFailure()) {
           throw fromRepositoryError(membershipResult.getError());
