@@ -150,7 +150,6 @@ describe('SaleItem entity', () => {
 
     describe('montos', () => {
       it.each([
-        ['cero', 0],
         ['negativo', -1],
         ['decimal', 10.5],
         ['NaN', Number.NaN],
@@ -169,6 +168,26 @@ describe('SaleItem entity', () => {
             props({ quantity: 1, unitPrice: 1, subtotal: 1 }),
           ).isSuccess(),
         ).toBe(true);
+      });
+
+      it('acepta una línea a 0 pesos (obsequio) con subtotal 0', () => {
+        expect(
+          SaleItem.create(
+            props({ quantity: 2, unitPrice: 0, subtotal: 0 }),
+          ).isSuccess(),
+        ).toBe(true);
+      });
+
+      it('rechaza subtotal distinto de 0 si el precio es 0', () => {
+        const error = errorOf(
+          SaleItem.create(props({ quantity: 2, unitPrice: 0, subtotal: 1 })),
+        );
+        expect(error.details?.field).toBe('subtotal');
+      });
+
+      it('rechaza un subtotal negativo', () => {
+        const error = errorOf(SaleItem.create(props({ subtotal: -75_000 })));
+        expect(error.details?.field).toBe('subtotal');
       });
 
       it('rechaza un subtotal decimal', () => {

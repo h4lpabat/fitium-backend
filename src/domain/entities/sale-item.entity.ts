@@ -34,7 +34,9 @@ type UuidField = 'id' | 'saleId' | 'productId' | 'planId';
  * Invariantes:
  * - `id` (persistida), `saleId`, `productId` / `planId`: UUID canónicos.
  * - Exactamente uno de `productId` o `planId` es no nulo (línea de producto
- *   O de plan).
+ *   O de plan). Ojo: las FK de `sale_details` son `ON DELETE SET NULL` y no
+ *   hay CHECK en BD; si se borrara físicamente un producto/plan vendido, su
+ *   línea quedaría sin referencias y `fromPersistence` la rechazaría.
  * - `description`: snapshot del nombre; sin caracteres de control ni
  *   invisibles, sin espacios en los extremos y entre 1 y 150 caracteres
  *   (puntos de código, como cuenta PostgreSQL en VARCHAR(150)). No se aplica
@@ -42,10 +44,14 @@ type UuidField = 'id' | 'saleId' | 'productId' | 'planId';
  *   plan y no debe volverse ilegible si las reglas de nombres cambian.
  * - `quantity`: entero entre 1 y `MAX_QUANTITY` (mismo tope que el stock de
  *   un producto: una línea nunca puede descontar más de lo que cabe en stock).
- * - `unitPrice`: entero en COP entre 1 y `MAX_COP_AMOUNT`. Se exige >= 1
- *   porque `register-sale` copia `product.price` y `Product` exige precio
- *   >= 1 (los planes, >= 3.000): una línea a 0 pesos no se puede generar.
- * - `subtotal`: exactamente `quantity * unitPrice` y <= `MAX_COP_AMOUNT`.
+ * - `unitPrice`: entero en COP entre 0 y `MAX_COP_AMOUNT`. Se admite 0 a
+ *   propósito: `register-sale` copia `product.price` sin mínimo por línea
+ *   (solo exige total > 0), `Product.fromPersistence` no revalida el precio
+ *   y la BD no tiene CHECK sobre `products.price`. Exigir >= 1 aquí haría que
+ *   una línea ya guardada (p. ej. un obsequio a 0 dentro de una venta con
+ *   total > 0) rompiera la consulta de toda la venta con un 500.
+ * - `subtotal`: exactamente `quantity * unitPrice`, entre 0 y
+ *   `MAX_COP_AMOUNT`.
  */
 export class SaleItem {
   private static readonly MIN_QUANTITY = 1;
@@ -53,7 +59,7 @@ export class SaleItem {
   /** Igual a `Product.MAX_STOCK`. */
   private static readonly MAX_QUANTITY = 1_000_000;
 
-  private static readonly MIN_UNIT_PRICE = 1;
+  private static readonly MIN_UNIT_PRICE = 0;
 
   private static readonly MAX_AMOUNT = MAX_COP_AMOUNT;
 
@@ -356,7 +362,7 @@ export class SaleItem {
       return Result.fail(unitPriceResult.getError());
     }
 
-    // Con quantity >= 1 y unitPrice >= 1, el subtotal coherente es >= 1.
+    // Con quantity >= 1 y unitPrice >= 0, el subtotal coherente es >= 0.
     const subtotalResult = SaleItem.validateAmount(
       raw.subtotal,
       'subtotal',
