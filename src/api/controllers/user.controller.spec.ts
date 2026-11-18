@@ -7,6 +7,7 @@ import { LoginUseCase } from 'src/application/use-cases/auth/login.use-case';
 import { LogoutUseCase } from 'src/application/use-cases/auth/logout.use-case';
 import { RefreshTokenUseCase } from 'src/application/use-cases/auth/refresh-token.use-case';
 import { RegisterAdminUseCase } from 'src/application/use-cases/auth/register-admin.use-case';
+import { FakeAppLogger } from 'src/application/shared/testing/fake-app-logger';
 import { ChangePasswordUseCase } from 'src/application/use-cases/user/change-password.use-case';
 import { ChangeUserStatusUseCase } from 'src/application/use-cases/user/change-user-status.use-case';
 import { TokenPayload } from 'src/domain/services/token.service';
@@ -48,7 +49,7 @@ describe('UserController (HTTP)', () => {
       };
       next();
     });
-    app.useGlobalFilters(new AllExceptionsFilter());
+    app.useGlobalFilters(new AllExceptionsFilter(new FakeAppLogger()));
     await app.init();
   });
 

@@ -17,7 +17,9 @@ function parse(path: string): ts.SourceFile {
   );
 }
 
-const compact = (text: string) => text.replace(/\s+/g, '');
+/** Sin espacios ni comas finales (`{a:1,}` → `{a:1}`). */
+const compact = (text: string) =>
+  text.replace(/\s+/g, '').replace(/,([}\])])/g, '$1');
 
 /** Código sin comentarios y sin espacios (para búsquedas literales). */
 export function compactCodeWithoutComments(path: string): string {
