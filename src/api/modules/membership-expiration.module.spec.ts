@@ -77,12 +77,11 @@ describe('MembershipModule: expiración programada (DI)', () => {
     try {
       // Puesta al día de arranque, registrada en el log.
       expect(execute).toHaveBeenCalledTimes(1);
-      expect(logger.find('membership.expiration.completed')?.data).toMatchObject(
-        { trigger: 'startup', expiredCount: 0 },
-      );
+      expect(
+        logger.find('membership.expiration.completed')?.data,
+      ).toMatchObject({ trigger: 'startup', expiredCount: 0 });
       // Con ScheduleModule el cron está programado: no hay aviso.
       expect(logger.has('membership.expiration.not_scheduled')).toBe(false);
-
 
       expect(job.running).toBe(true);
       expect(job.cronTime.source).toBe('5 0 * * *');
@@ -129,9 +128,10 @@ describe('MembershipModule: expiración programada (DI)', () => {
     await moduleRef.init();
     await flush();
     try {
-      expect(logger.find('membership.expiration.not_scheduled')).toMatchObject(
-        { level: 'error', data: { job: EXPIRE_OVERDUE_MEMBERSHIPS_JOB } },
-      );
+      expect(logger.find('membership.expiration.not_scheduled')).toMatchObject({
+        level: 'error',
+        data: { job: EXPIRE_OVERDUE_MEMBERSHIPS_JOB },
+      });
     } finally {
       await moduleRef.close();
     }

@@ -192,9 +192,9 @@ describe('MembershipExpirationJob', () => {
 
       pending.resolve(Result.ok({ expiredCount: 2, today: TODAY }));
       await flush();
-      expect(logger.find('membership.expiration.completed')?.data).toMatchObject(
-        { trigger: 'startup', expiredCount: 2 },
-      );
+      expect(
+        logger.find('membership.expiration.completed')?.data,
+      ).toMatchObject({ trigger: 'startup', expiredCount: 2 });
     });
 
     it('un fallo en la ejecución de arranque se registra y no queda como rechazo sin manejar', async () => {
@@ -257,15 +257,15 @@ describe('MembershipExpirationJob', () => {
         job.onApplicationBootstrap();
         await flush();
 
-        expect(logger.find('membership.expiration.not_scheduled')).toMatchObject(
-          {
-            level: 'error',
-            data: {
-              job: EXPIRE_OVERDUE_MEMBERSHIPS_JOB,
-              reason: 'scheduler_unavailable',
-            },
+        expect(
+          logger.find('membership.expiration.not_scheduled'),
+        ).toMatchObject({
+          level: 'error',
+          data: {
+            job: EXPIRE_OVERDUE_MEMBERSHIPS_JOB,
+            reason: 'scheduler_unavailable',
           },
-        );
+        });
       });
 
       it('la comprobación se difiere: no se hace antes de que Nest monte los cron (mismo tick del hook)', () => {
