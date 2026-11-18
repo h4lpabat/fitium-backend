@@ -6,13 +6,14 @@ import { FindPaymentsBySaleUseCase } from 'src/application/use-cases/payment/fin
 import { RegisterInstallmentPaymentUseCase } from 'src/application/use-cases/payment/register-installment-payment.use-case';
 import { PrismaUnitOfWork } from 'src/infrastructure/persistence/prisma/unit-of-work';
 import { PrismaService } from 'src/prisma/prisma.service';
+import { LoggingModule } from 'src/infrastructure/logging/logging.module';
 import { PaymentModule } from './payment.module';
 
 /** Humo de inyección de dependencias (sin BD) del módulo de pagos. */
 describe('PaymentModule (DI)', () => {
   it('resuelve los casos de uso y el UnitOfWork con el repositorio de pagos', async () => {
     const moduleRef = await Test.createTestingModule({
-      imports: [PaymentModule],
+      imports: [LoggingModule, PaymentModule],
     })
       .overrideProvider(PrismaService)
       .useValue({})

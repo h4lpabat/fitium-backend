@@ -9,6 +9,7 @@ import { PrismaUnitOfWork } from 'src/infrastructure/persistence/prisma/unit-of-
 import { PrismaService } from 'src/prisma/prisma.service';
 import { CashRegisterModule } from './cash-register.module';
 import { SaleModule } from './sale.module';
+import { LoggingModule } from 'src/infrastructure/logging/logging.module';
 
 /**
  * Humo de inyección de dependencias (sin BD): los módulos de venta y caja
@@ -17,7 +18,7 @@ import { SaleModule } from './sale.module';
 describe('SaleModule / CashRegisterModule (DI)', () => {
   it('resuelve los casos de uso y el UnitOfWork transaccional', async () => {
     const moduleRef = await Test.createTestingModule({
-      imports: [SaleModule, CashRegisterModule],
+      imports: [LoggingModule, SaleModule, CashRegisterModule],
     })
       .overrideProvider(PrismaService)
       .useValue({})
