@@ -9,6 +9,8 @@ export const MembershipErrorCode = {
   CUSTOMER_NOT_FOUND: 'MEMBERSHIP_CUSTOMER_NOT_FOUND',
   /** Fallo inesperado consultando membresías. */
   FIND_FAILED: 'MEMBERSHIP_FIND_FAILED',
+  /** Fallo inesperado expirando membresías vencidas (proceso programado). */
+  EXPIRE_FAILED: 'MEMBERSHIP_EXPIRE_FAILED',
 } as const;
 
 export type MembershipErrorCode =
