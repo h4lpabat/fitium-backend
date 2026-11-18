@@ -1,4 +1,5 @@
 import { ArgumentsHost } from '@nestjs/common';
+import { FakeAppLogger } from 'src/application/shared/testing/fake-app-logger';
 import { AllExceptionsFilter } from './http-exception.filter';
 
 // Utilidad de tests (excluida del build por el patrón **/*spec.ts).
@@ -19,14 +20,8 @@ export function toHttp(exception: unknown): {
     }),
   } as unknown as ArgumentsHost;
 
-  const filter = new AllExceptionsFilter();
-  // El filtro loguea los 5xx; se silencia para no ensuciar la salida.
-  jest
-    .spyOn(
-      (filter as unknown as { logger: { error: () => void } }).logger,
-      'error',
-    )
-    .mockImplementation(() => undefined);
+  // El logger falso no escribe nada: los 5xx no ensucian la salida.
+  const filter = new AllExceptionsFilter(new FakeAppLogger());
   filter.catch(exception, host);
 
   return {

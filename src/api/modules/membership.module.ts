@@ -1,4 +1,6 @@
 import { Module } from '@nestjs/common';
+import { SchedulerRegistry } from '@nestjs/schedule';
+import { AppLogger } from 'src/application/shared/app-logger';
 import { UnitOfWork } from 'src/application/shared/unit-of-work';
 import { ExpireOverdueMembershipsUseCase } from 'src/application/use-cases/membership/expire-overdue-memberships.use-case';
 import { FindAllMembershipsUseCase } from 'src/application/use-cases/membership/find-all-memberships.use-case';
@@ -41,12 +43,22 @@ import { MembershipExpirationJob } from '../jobs/membership-expiration.job';
       inject: [UnitOfWork],
     },
     // Cron diario + puesta al día al arrancar. Requiere
-    // ScheduleModule.forRoot() en AppModule para que el @Cron se registre.
+    // ScheduleModule.forRoot() en AppModule para que el @Cron se registre; si
+    // falta, SchedulerRegistry no existe (opcional) y el job lo registra como
+    // error `membership.expiration.not_scheduled`. AppLogger lo provee
+    // LoggingModule (global).
     {
       provide: MembershipExpirationJob,
-      useFactory: (useCase: ExpireOverdueMembershipsUseCase) =>
-        new MembershipExpirationJob(useCase),
-      inject: [ExpireOverdueMembershipsUseCase],
+      useFactory: (
+        useCase: ExpireOverdueMembershipsUseCase,
+        logger: AppLogger,
+        schedulerRegistry?: SchedulerRegistry,
+      ) => new MembershipExpirationJob(useCase, logger, schedulerRegistry),
+      inject: [
+        ExpireOverdueMembershipsUseCase,
+        AppLogger,
+        { token: SchedulerRegistry, optional: true },
+      ],
     },
   ],
   controllers: [MembershipController],

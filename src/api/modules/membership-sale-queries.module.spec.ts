@@ -7,6 +7,7 @@ import { FindByIdMembershipUseCase } from 'src/application/use-cases/membership/
 import { FindMembershipsByCustomerUseCase } from 'src/application/use-cases/membership/find-memberships-by-customer.use-case';
 import { FindAllSalesUseCase } from 'src/application/use-cases/sale/find-all-sales.use-case';
 import { FindByIdSaleUseCase } from 'src/application/use-cases/sale/find-by-id-sale.use-case';
+import { LoggingModule } from 'src/infrastructure/logging/logging.module';
 import { PrismaMembershipRepository } from 'src/infrastructure/persistence/prisma/prisma-membership.repository';
 import { PrismaUnitOfWork } from 'src/infrastructure/persistence/prisma/unit-of-work';
 import { PrismaService } from 'src/prisma/prisma.service';
@@ -37,7 +38,8 @@ function getRoutes(controller: object): string[] {
 describe('MembershipModule / SaleModule consultas (DI)', () => {
   it('resuelve los casos de uso y el UnitOfWork con el repositorio de membresías', async () => {
     const moduleRef = await Test.createTestingModule({
-      imports: [MembershipModule, SaleModule],
+      // LoggingModule es global en AppModule (AppLogger).
+      imports: [LoggingModule, MembershipModule, SaleModule],
     })
       .overrideProvider(PrismaService)
       .useValue({})
