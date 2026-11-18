@@ -1,6 +1,7 @@
 import { Module } from '@nestjs/common';
 import { ConfigModule } from '@nestjs/config';
 import { APP_GUARD, APP_PIPE } from '@nestjs/core';
+import { ScheduleModule } from '@nestjs/schedule';
 import { ZodValidationPipe } from 'nestjs-zod';
 import { CashRegisterModule } from './api/modules/cash-register.module';
 import { CategoryModule } from './api/modules/category.module';
@@ -21,6 +22,8 @@ import { MembershipModule } from './api/modules/membership.module';
     ConfigModule.forRoot({
       isGlobal: true,
     }),
+    // Tareas programadas (@Cron), p. ej. la expiración diaria de membresías.
+    ScheduleModule.forRoot(),
     PrismaModule,
     CustomerModule,
     CategoryModule,
