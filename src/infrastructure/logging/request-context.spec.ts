@@ -5,7 +5,8 @@ import {
   setRequestUserId,
 } from './request-context';
 
-const UUID_V4 = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+const UUID_V4 =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 
 const tick = () => new Promise<void>((resolve) => setImmediate(resolve));
 const sleep = (ms: number) =>
@@ -96,10 +97,13 @@ describe('request-context', () => {
       ['caracteres raros', '<script>'],
       ['ausente', undefined],
       ['repetido (array)', ['a', 'b']],
-    ])('genera un UUID si el entrante no es válido (%s)', (_label, incoming) => {
-      const id = resolveRequestId(incoming as string | string[] | undefined);
-      expect(id).toMatch(UUID_V4);
-    });
+    ])(
+      'genera un UUID si el entrante no es válido (%s)',
+      (_label, incoming) => {
+        const id = resolveRequestId(incoming as string | string[] | undefined);
+        expect(id).toMatch(UUID_V4);
+      },
+    );
 
     it('genera ids distintos cada vez', () => {
       expect(resolveRequestId(undefined)).not.toBe(resolveRequestId(undefined));
