@@ -102,9 +102,7 @@ describe('LoggingModule (integración HTTP sin BD)', () => {
     }).compile();
 
     expect(moduleRef.get(AppLogger)).toBeInstanceOf(JsonAppLogger);
-    expect(moduleRef.get(NestLoggerAdapter)).toBeInstanceOf(
-      NestLoggerAdapter,
-    );
+    expect(moduleRef.get(NestLoggerAdapter)).toBeInstanceOf(NestLoggerAdapter);
     await moduleRef.close();
   });
 
