@@ -17,6 +17,7 @@ import {
 } from 'src/domain/services/token.service';
 import { PrismaUserRepository } from 'src/infrastructure/persistence/prisma/prisma-user.repository';
 import { IS_PUBLIC_KEY } from '../decorators/public.decorator';
+import { logSafely } from 'src/application/shared/log-safely';
 
 type AuthenticatedRequest = Request & { user?: TokenPayload };
 
@@ -128,7 +129,10 @@ export class JwtAuthGuard implements CanActivate {
    * por eso va en `data` (el `sub` del token, nunca el token).
    */
   private logRejected(userId: string, reason: AccessRejectionReason): void {
-    this._logger.warn('auth.access.rejected', { userId, reason });
+    logSafely(this._logger, 'warn', 'auth.access.rejected', () => ({
+      userId,
+      reason,
+    }));
   }
 
   private extractBearerToken(request: Request): string | null {

@@ -97,6 +97,18 @@ describe('OpenCashRegisterUseCase', () => {
   });
 
   describe('logs', () => {
+    it('logger roto tras el commit: la operación igual responde éxito (sin 500 ni reintento duplicado)', async () => {
+      const { delegate, logger, useCase } = setup();
+      delegate.findFirst.mockResolvedValue(null);
+      delegate.create.mockResolvedValue(openRecord());
+      logger.breakWith(new Error('logger roto'));
+
+      const result = await useCase.execute(USER_ID, { initialAmount: 50_000 });
+
+      expect(result.isSuccess()).toBe(true);
+      expect(logger.events()).toEqual(['cash_register.opened']);
+    });
+
     it('apertura correcta: info cash_register.opened con id y monto inicial', async () => {
       const { delegate, logger, useCase } = setup();
       delegate.findFirst.mockResolvedValue(null);
@@ -158,7 +170,7 @@ describe('OpenCashRegisterUseCase', () => {
       ]);
     });
 
-    it('fallo de infraestructura: error cash_register.open.failed con el error y sin opened', async () => {
+    it('fallo de infraestructura: warn cash_register.open.failed sin el error ni opened', async () => {
       const { delegate, logger, useCase } = setup();
       delegate.findFirst.mockRejectedValue(new Error('conexión caída'));
 
@@ -167,10 +179,10 @@ describe('OpenCashRegisterUseCase', () => {
       expect(logger.has('cash_register.opened')).toBe(false);
       expect(logger.entries).toHaveLength(1);
       const entry = logger.entries[0];
-      expect(entry.level).toBe('error');
+      expect(entry.level).toBe('warn');
       expect(entry.event).toBe('cash_register.open.failed');
       expect(entry.data).toEqual({ code: result.getError().code });
-      expect(entry.error).toBe(result.getError());
+      expect(entry.error).toBeUndefined();
     });
 
     it('monto inicial inválido (400): no registra nada', async () => {

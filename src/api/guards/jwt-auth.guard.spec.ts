@@ -126,6 +126,17 @@ describe('JwtAuthGuard: auditoría (logs)', () => {
     expect(logger.entries).toEqual([]);
   });
 
+  it('logger roto: el rechazo sigue siendo el 401 de la aplicación (no un error del logger)', async () => {
+    const { tokens, logger, guard } = setup(liveRow({ tokenVersion: 4 }));
+    logger.breakWith(new Error('logger roto'));
+    const token = accessFor(tokens, USER_ID, 3);
+
+    await expect(guard.canActivate(contextWithBearer(token))).rejects.toThrow(
+      ApplicationError,
+    );
+    expect(logger.events()).toEqual(['auth.access.rejected']);
+  });
+
   it('sesión revocada (tokenVersion distinta) → warn auth.access.rejected session_revoked', async () => {
     const { tokens, logger, guard } = setup(liveRow({ tokenVersion: 4 }));
     const token = accessFor(tokens, USER_ID, 3);

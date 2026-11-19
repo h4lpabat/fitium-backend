@@ -731,7 +731,7 @@ describe('Logs de registro de venta con plan', () => {
     expect(result.isFailure()).toBe(true);
     expect(logger.has('sale.registered')).toBe(false);
     expect(logger.find('sale.register.failed')).toMatchObject({
-      level: 'error',
+      level: 'warn',
       data: {
         paymentType: PaymentTypeEnum.CASH,
         cashRegisterId: CASH_ID,

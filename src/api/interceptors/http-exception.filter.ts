@@ -42,9 +42,14 @@ interface ResolvedError {
 /**
  * Filtro global (registrado por DI con APP_FILTER en AppModule). Traduce
  * cualquier excepción al contrato `ApiResponse` y registra los 5xx como
- * `http.unhandled_error` con el error original (código, stack y causa). Los
+ * `http.server_error` con el error original (código, stack y causa). Los
  * 4xx no se registran aquí: ya los cubre el log de acceso
  * (`http.request.completed`, nivel warn).
+ *
+ * Es la ÚNICA línea de nivel error de un 5xx (alertas: contar
+ * `http.server_error`): el log de acceso de un 5xx va en warn y los eventos
+ * `*.failed` de los casos de uso van en warn sin el error (su stack está aquí,
+ * con el mismo requestId).
  */
 @Injectable()
 @Catch()
@@ -60,7 +65,7 @@ export class AllExceptionsFilter implements ExceptionFilter {
 
     if (resolved.statusCode >= HttpStatus.INTERNAL_SERVER_ERROR) {
       this.logger.error(
-        'http.unhandled_error',
+        'http.server_error',
         {
           method: request.method,
           path: pathWithoutQuery(request.originalUrl ?? request.url),

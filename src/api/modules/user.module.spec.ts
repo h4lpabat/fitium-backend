@@ -39,7 +39,7 @@ jest.mock('@nestjs/jwt', () => {
   return { JwtService, JwtModule };
 });
 
-import { ConfigModule } from '@nestjs/config';
+import { ConfigModule, ConfigService } from '@nestjs/config';
 import { Test, TestingModule } from '@nestjs/testing';
 import { AppLogger } from 'src/application/shared/app-logger';
 import { FakeAppLogger } from 'src/application/shared/testing/fake-app-logger';
@@ -99,5 +99,59 @@ describe('UserModule (DI)', () => {
 
     expect(key).toBe(deriveLoginFingerprintKey(JWT_ACCESS_SECRET));
     expect(key).not.toBe(JWT_ACCESS_SECRET);
+  });
+});
+
+describe('UserModule: clave de huellas de login', () => {
+  async function fingerprintKeyWith(values: Record<string, string>) {
+    const moduleRef = await Test.createTestingModule({
+      imports: [ConfigModule, LoggingModule, UserModule],
+    })
+      .overrideProvider(PrismaService)
+      .useValue({})
+      .overrideProvider(ConfigService)
+      .useValue({
+        get: (key: string) => values[key],
+        getOrThrow: (key: string) => {
+          if (!(key in values)) throw new Error(`Falta ${key}`);
+          return values[key];
+        },
+      })
+      .compile();
+    try {
+      return Reflect.get(moduleRef.get(LoginUseCase), '_fingerprintKey');
+    } finally {
+      await moduleRef.close();
+    }
+  }
+
+  it('usa LOG_FINGERPRINT_KEY si está definida (independiente del secreto JWT)', async () => {
+    const key = await fingerprintKeyWith({
+      JWT_ACCESS_SECRET,
+      LOG_FINGERPRINT_KEY: 'clave-dedicada-de-huellas',
+    });
+
+    expect(key).toBe('clave-dedicada-de-huellas');
+  });
+
+  it.each([
+    ['vacía', ''],
+    ['solo espacios', '   '],
+  ])(
+    'LOG_FINGERPRINT_KEY %s → se deriva de JWT_ACCESS_SECRET',
+    async (_label, value) => {
+      const key = await fingerprintKeyWith({
+        JWT_ACCESS_SECRET,
+        LOG_FINGERPRINT_KEY: value,
+      });
+
+      expect(key).toBe(deriveLoginFingerprintKey(JWT_ACCESS_SECRET));
+    },
+  );
+
+  it('sin LOG_FINGERPRINT_KEY → se deriva de JWT_ACCESS_SECRET', async () => {
+    const key = await fingerprintKeyWith({ JWT_ACCESS_SECRET });
+
+    expect(key).toBe(deriveLoginFingerprintKey(JWT_ACCESS_SECRET));
   });
 });

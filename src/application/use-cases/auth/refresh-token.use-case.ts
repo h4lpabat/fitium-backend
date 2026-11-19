@@ -17,6 +17,7 @@ import {
   hashRefreshToken,
   refreshTokenMatchesHash,
 } from './refresh-token-hash';
+import { logSafely } from 'src/application/shared/log-safely';
 
 /** Motivo de `auth.refresh.rejected` (solo en el log, no en la respuesta). */
 type RefreshRejectionReason =
@@ -221,19 +222,29 @@ export class RefreshTokenUseCase {
 
     // debug y no info: cada cliente activo renueva cada ~15 min (vida del
     // access token); a nivel info sería ruido. Los rechazos sí van a warn.
-    this._logger.debug('auth.refresh.succeeded', { userId: user.id });
+    logSafely(this._logger, 'debug', 'auth.refresh.succeeded', () => ({
+      userId: user.id,
+    }));
     return Result.ok(output);
   }
 
   /**
-   * `auth.refresh.rejected` (warn) para rechazos con relevancia de seguridad
-   * de un refresh con firma válida. El refresh es una ruta pública: el logger
-   * no tiene userId en el contexto, por eso va en `data` (el `sub` del token).
-   * No se registran JWT mal formados/caducados (ruido; el 401 ya consta en el
-   * log de acceso).
+   * `auth.refresh.rejected` para rechazos de un refresh con firma válida. El
+   * refresh es una ruta pública: el logger no tiene userId en el contexto, por
+   * eso va en `data` (el `sub` del token). No se registran JWT mal
+   * formados/caducados (ruido; el 401 ya consta en el log de acceso).
+   *
+   * Nivel: `session_revoked` va en info porque es el flujo normal de la sesión
+   * única (otro login, un logout o un cambio de contraseña reemplazó la
+   * sesión y el dispositivo anterior intenta renovar); el resto, en warn
+   * (señales de seguridad). `reuse_detected` tiene su propio evento en warn.
    */
   private logRejected(userId: string, reason: RefreshRejectionReason): void {
-    this._logger.warn('auth.refresh.rejected', { userId, reason });
+    const level = reason === 'session_revoked' ? 'info' : 'warn';
+    logSafely(this._logger, level, 'auth.refresh.rejected', () => ({
+      userId,
+      reason,
+    }));
   }
 
   /**
@@ -250,9 +261,11 @@ export class RefreshTokenUseCase {
     sessionsRevoked: boolean,
     error?: unknown,
   ): void {
-    this._logger.warn(
+    logSafely(
+      this._logger,
+      'warn',
       'auth.refresh.reuse_detected',
-      { userId, sessionsRevoked },
+      () => ({ userId, sessionsRevoked }),
       error,
     );
   }

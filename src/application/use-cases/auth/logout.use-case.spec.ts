@@ -78,6 +78,17 @@ describe('LogoutUseCase', () => {
   });
 
   describe('auditoría (logs)', () => {
+    it('logger roto tras cerrar la sesión: el logout igual responde éxito', async () => {
+      const repo = new InMemoryUserRepository(liveSession(1));
+      const logger = new FakeAppLogger();
+      logger.breakWith(new Error('logger roto'));
+
+      const result = await new LogoutUseCase(repo, logger).execute(USER_ID, 1);
+
+      expect(result.isSuccess()).toBe(true);
+      expect(logger.events()).toEqual(['auth.logout.succeeded']);
+    });
+
     it('logout que cierra la sesión vigente → info auth.logout.succeeded con sessionClosed = true', async () => {
       const repo = new InMemoryUserRepository(liveSession(1));
       const logger = new FakeAppLogger();

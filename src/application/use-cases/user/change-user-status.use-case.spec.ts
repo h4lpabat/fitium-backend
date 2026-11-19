@@ -451,6 +451,16 @@ describe('ChangeUserStatusUseCase', () => {
   });
 
   describe('auditoría (logs)', () => {
+    it('logger roto tras desactivar: el cambio igual responde éxito', async () => {
+      const { logger, deactivate } = setup();
+      logger.breakWith(new Error('logger roto'));
+
+      const result = await deactivate();
+
+      expect(result.isSuccess()).toBe(true);
+      expect(logger.events()).toEqual(['user.status.changed']);
+    });
+
     it('desactivar → info user.status.changed active → inactive con el id canónico', async () => {
       const { logger, deactivate } = setup();
 

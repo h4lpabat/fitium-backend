@@ -38,6 +38,7 @@ import { applyStockDelta } from '../inventory-movement/apply-stock-delta';
 import { MembershipOutput } from '../membership/dtos/membership.output';
 import { CreateSaleItemInput } from './dtos/create-sale.input';
 import { CreateSaleOutput } from './dtos/create-sale.output';
+import { logSafely } from 'src/application/shared/log-safely';
 
 /** Longitud de `SaleDetail.description` (VARCHAR(150)). */
 const MAX_DESCRIPTION_LENGTH = 150;
@@ -350,17 +351,13 @@ export async function registerSale(
     // Solo fallos de infraestructura: los rechazos de negocio (caja
     // cerrada, stock, producto/plan inactivo...) ya salen en el access log.
     if (error.kind === 'INFRASTRUCTURE' || error.kind === 'INTERNAL') {
-      logger.error(
-        'sale.register.failed',
-        {
-          paymentType: command.paymentType,
-          cashRegisterId: command.cashRegisterId,
-          customerId: command.customerId,
-          itemCount: command.items.length,
-          code: error.code,
-        },
-        error,
-      );
+      logSafely(logger, 'warn', 'sale.register.failed', () => ({
+        paymentType: command.paymentType,
+        cashRegisterId: command.cashRegisterId,
+        customerId: command.customerId,
+        itemCount: command.items.length,
+        code: error.code,
+      }));
     }
 
     return Result.fail(error);
@@ -368,7 +365,9 @@ export async function registerSale(
 
   // Después del commit: un rollback nunca registra "venta registrada".
   const sale = transactionResult.getValue();
-  logger.info('sale.registered', saleRegisteredLogData(sale));
+  logSafely(logger, 'info', 'sale.registered', () =>
+    saleRegisteredLogData(sale),
+  );
 
   return Result.ok(sale);
 }

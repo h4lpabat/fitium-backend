@@ -39,7 +39,7 @@ function run(exception: unknown, url = '/sales?page=2') {
 }
 
 describe('AllExceptionsFilter: logging', () => {
-  it('bug no controlado (500) → error http.unhandled_error con el error original', () => {
+  it('bug no controlado (500) → error http.server_error con el error original', () => {
     const boom = new TypeError('cannot read x of undefined');
 
     const { logger, status, body } = run(boom);
@@ -49,7 +49,7 @@ describe('AllExceptionsFilter: logging', () => {
     expect(logger.entries).toEqual([
       {
         level: 'error',
-        event: 'http.unhandled_error',
+        event: 'http.server_error',
         data: {
           method: 'POST',
           path: '/sales',
@@ -71,7 +71,7 @@ describe('AllExceptionsFilter: logging', () => {
     const { logger, status } = run(appError);
 
     expect(status).toBe(503);
-    expect(logger.find('http.unhandled_error')).toMatchObject({
+    expect(logger.find('http.server_error')).toMatchObject({
       level: 'error',
       data: { statusCode: 503, code: 'DEPENDENCY_UNAVAILABLE' },
       error: appError,
@@ -135,7 +135,7 @@ describe('AllExceptionsFilter registrado por DI (APP_FILTER) con LoggingModule',
 
   afterEach(() => app.close());
 
-  it('500: cuerpo del contrato + línea http.unhandled_error con requestId y stack', async () => {
+  it('500: cuerpo del contrato + línea http.server_error con requestId y stack', async () => {
     const res = await request(app.getHttpServer()).get('/f/boom').expect(500);
 
     expect(res.body).toMatchObject({
@@ -149,7 +149,7 @@ describe('AllExceptionsFilter registrado por DI (APP_FILTER) con LoggingModule',
 
     const entry = lines
       .map((line) => JSON.parse(line))
-      .find((e) => e.event === 'http.unhandled_error');
+      .find((e) => e.event === 'http.server_error');
     expect(entry).toMatchObject({
       level: 'error',
       requestId: res.headers['x-request-id'],

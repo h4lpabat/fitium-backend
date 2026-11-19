@@ -1,6 +1,6 @@
 import {
+  createRequestContext,
   getRequestContext,
-  resolveRequestId,
   runWithRequestContext,
   setRequestUserId,
 } from './request-context';
@@ -79,15 +79,24 @@ describe('request-context', () => {
     expect(getRequestContext()).toBeUndefined();
   });
 
-  describe('resolveRequestId', () => {
+  describe('createRequestContext', () => {
+    it('siempre genera un requestId propio (UUID v4), aunque el cliente envíe uno', () => {
+      const store = createRequestContext('proxy-abc.123');
+      expect(store.requestId).toMatch(UUID_V4);
+      expect(store.requestId).not.toBe('proxy-abc.123');
+    });
+
     it.each([
       'abc',
       'A-b_c.9',
       '0f8fad5b-d9cb-469f-a165-70867728950e',
       'x'.repeat(64),
-    ])('acepta un id entrante seguro: %s', (incoming) => {
-      expect(resolveRequestId(incoming)).toBe(incoming);
-    });
+    ])(
+      'conserva un id del cliente seguro como clientRequestId: %s',
+      (incoming) => {
+        expect(createRequestContext(incoming).clientRequestId).toBe(incoming);
+      },
+    );
 
     it.each([
       ['vacío', ''],
@@ -98,15 +107,20 @@ describe('request-context', () => {
       ['ausente', undefined],
       ['repetido (array)', ['a', 'b']],
     ])(
-      'genera un UUID si el entrante no es válido (%s)',
+      'descarta el id del cliente si no es válido (%s)',
       (_label, incoming) => {
-        const id = resolveRequestId(incoming as string | string[] | undefined);
-        expect(id).toMatch(UUID_V4);
+        const store = createRequestContext(
+          incoming as string | string[] | undefined,
+        );
+        expect(store.requestId).toMatch(UUID_V4);
+        expect(store).not.toHaveProperty('clientRequestId');
       },
     );
 
     it('genera ids distintos cada vez', () => {
-      expect(resolveRequestId(undefined)).not.toBe(resolveRequestId(undefined));
+      expect(createRequestContext(undefined).requestId).not.toBe(
+        createRequestContext(undefined).requestId,
+      );
     });
   });
 });

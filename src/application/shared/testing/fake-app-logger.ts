@@ -20,6 +20,15 @@ export interface LoggedEntry {
  */
 export class FakeAppLogger extends AppLogger {
   readonly entries: LoggedEntry[] = [];
+  private failure: Error | undefined;
+
+  /**
+   * A partir de ahora cada llamada registra la entrada y LUEGO lanza `error`
+   * (simula un logger roto) para probar que una operación no depende de él.
+   */
+  breakWith(error: Error): void {
+    this.failure = error;
+  }
 
   debug(event: string, data?: LogData, error?: unknown): void {
     this.record('debug', event, data, error);
@@ -71,5 +80,8 @@ export class FakeAppLogger extends AppLogger {
     error: unknown,
   ): void {
     this.entries.push({ level, event, data, error });
+    if (this.failure) {
+      throw this.failure;
+    }
   }
 }

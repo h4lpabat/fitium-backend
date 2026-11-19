@@ -8,11 +8,13 @@ function fakeRes() {
   const res = new EventEmitter() as EventEmitter & {
     statusCode: number;
     writableFinished: boolean;
+    headersSent: boolean;
     headers: Record<string, string>;
     setHeader: (name: string, value: string) => void;
   };
   res.statusCode = 200;
   res.writableFinished = false;
+  res.headersSent = false;
   res.headers = {};
   res.setHeader = (name, value) => {
     res.headers[name.toLowerCase()] = value;
@@ -60,6 +62,71 @@ describe('RequestContextMiddleware', () => {
     });
   });
 
+  it('abortada sin respuesta enviada: statusCode null y responseSent false (no un 200 falso)', () => {
+    const { middleware, req, res, logger } = setup();
+    middleware.use(req, res as unknown as Response, () => undefined);
+
+    res.emit('close');
+
+    expect(logger.entries[0].data).toEqual({
+      method: 'POST',
+      path: '/sales',
+      statusCode: null,
+      responseSent: false,
+      durationMs: expect.any(Number),
+    });
+  });
+
+  it('abortada con la cabecera ya enviada: statusCode real y responseSent true', () => {
+    const { middleware, req, res, logger } = setup();
+    middleware.use(req, res as unknown as Response, () => undefined);
+
+    res.statusCode = 201;
+    res.headersSent = true;
+    res.emit('close');
+
+    expect(logger.entries[0].data).toMatchObject({
+      statusCode: 201,
+      responseSent: true,
+    });
+  });
+
+  it('x-request-id del cliente: se guarda como clientRequestId; la cabecera devuelve el id propio', () => {
+    const { middleware, req, res } = setup();
+    req.headers['x-request-id'] = 'cliente-123';
+    let inside: { requestId: string; clientRequestId?: string } | undefined;
+
+    middleware.use(req, res as unknown as Response, () => {
+      inside = getRequestContext();
+    });
+
+    expect(inside?.clientRequestId).toBe('cliente-123');
+    expect(inside?.requestId).not.toBe('cliente-123');
+    expect(res.headers['x-request-id']).toBe(inside?.requestId);
+  });
+
+  it('segunda pasada sobre la misma petición (registro global + del módulo): mismo contexto y UNA línea de acceso', () => {
+    const { middleware, req, res, logger } = setup();
+    const seen: (string | undefined)[] = [];
+
+    middleware.use(req, res as unknown as Response, () => {
+      seen.push(getRequestContext()?.requestId);
+    });
+    // Fuera de contexto (como tras un body-parser asíncrono).
+    middleware.use(req, res as unknown as Response, () => {
+      seen.push(getRequestContext()?.requestId);
+    });
+
+    res.writableFinished = true;
+    res.emit('finish');
+    res.emit('close');
+
+    expect(seen[0]).toBeDefined();
+    expect(seen[1]).toBe(seen[0]);
+    expect(res.headers['x-request-id']).toBe(seen[0]);
+    expect(logger.events()).toEqual(['http.request.completed']);
+  });
+
   it("'finish' y luego 'close' → una sola entrada completed", () => {
     const { middleware, req, res, logger } = setup();
     middleware.use(req, res as unknown as Response, () => undefined);
@@ -73,6 +140,22 @@ describe('RequestContextMiddleware', () => {
     expect(logger.entries[0]).toMatchObject({
       level: 'info',
       data: { method: 'POST', path: '/sales', statusCode: 201 },
+    });
+  });
+
+  it('5xx → warn http.request.completed (el error ya lo registra el filtro)', () => {
+    const { middleware, req, res, logger } = setup();
+    middleware.use(req, res as unknown as Response, () => undefined);
+
+    res.statusCode = 503;
+    res.writableFinished = true;
+    res.emit('finish');
+
+    expect(logger.entries).toHaveLength(1);
+    expect(logger.entries[0]).toMatchObject({
+      level: 'warn',
+      event: 'http.request.completed',
+      data: { statusCode: 503 },
     });
   });
 

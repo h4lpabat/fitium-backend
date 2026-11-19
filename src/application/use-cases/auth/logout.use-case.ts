@@ -6,6 +6,7 @@ import {
   fromRepositoryError,
 } from 'src/application/errors/error.mapper';
 import { AppLogger } from 'src/application/shared/app-logger';
+import { logSafely } from 'src/application/shared/log-safely';
 
 /**
  * Cierra la sesión del dispositivo que hace la petición.
@@ -79,6 +80,8 @@ export class LogoutUseCase {
    * idempotente (la sesión de este token ya había sido reemplazada o revocada).
    */
   private logSucceeded(sessionClosed: boolean): void {
-    this.logger.info('auth.logout.succeeded', { sessionClosed });
+    logSafely(this.logger, 'info', 'auth.logout.succeeded', () => ({
+      sessionClosed,
+    }));
   }
 }

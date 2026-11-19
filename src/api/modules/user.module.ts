@@ -16,6 +16,22 @@ import { UserController } from '../controllers/user.controller';
 import { ChangeUserStatusUseCase } from 'src/application/use-cases/user/change-user-status.use-case';
 import { LogoutUseCase } from 'src/application/use-cases/auth/logout.use-case';
 
+/**
+ * Clave de las huellas de login de los logs (`auth.login.failed`).
+ * - `LOG_FINGERPRINT_KEY` (si tiene contenido): clave propia. Soporte puede
+ *   calcular la huella de un correo para buscarlo en los logs sin conocer el
+ *   secreto que firma los tokens, y rotar el secreto JWT no cambia las huellas.
+ * - Si no: derivada (HMAC con etiqueta propia) de `JWT_ACCESS_SECRET`, nunca
+ *   el secreto en claro.
+ */
+function resolveLoginFingerprintKey(config: ConfigService): string {
+  const dedicated = config.get<string>('LOG_FINGERPRINT_KEY');
+  if (typeof dedicated === 'string' && dedicated.trim().length > 0) {
+    return dedicated;
+  }
+  return deriveLoginFingerprintKey(config.getOrThrow('JWT_ACCESS_SECRET'));
+}
+
 @Module({
   imports: [
     PrismaModule,
@@ -59,9 +75,7 @@ import { LogoutUseCase } from 'src/application/use-cases/auth/logout.use-case';
           passwordHasher,
           tokenService,
           logger,
-          // Clave de las huellas de login de los logs: derivada (HMAC con
-          // etiqueta propia) del secreto de acceso, nunca el secreto en claro.
-          deriveLoginFingerprintKey(config.getOrThrow('JWT_ACCESS_SECRET')),
+          resolveLoginFingerprintKey(config),
         ),
       inject: [
         PrismaUserRepository,

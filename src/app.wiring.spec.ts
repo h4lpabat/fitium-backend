@@ -26,9 +26,23 @@ describe('Cableado de AppModule y main.ts (logging)', () => {
     expect(code).not.toContain('useGlobalFilters(');
   });
 
-  it('main.ts usa el adaptador JSON para los logs de Nest (con buffer de arranque)', () => {
+  it('main.ts arranca con la misma configuración que prueba app.setup.spec (APP_CREATE_OPTIONS + configureApp)', () => {
     const code = compactCodeWithoutComments(MAIN);
-    expect(code).toContain('NestFactory.create(AppModule,{bufferLogs:true})');
+    expect(code).toContain(
+      'NestFactory.create<NestExpressApplication>(AppModule,APP_CREATE_OPTIONS)',
+    );
+    expect(code).toContain('configureApp(app)');
+  });
+
+  it('main.ts registra en JSON un fallo de arranque y sale con código 1', () => {
+    const code = compactCodeWithoutComments(MAIN);
+    expect(code).toContain('bootstrap().catch(');
+    expect(code).toContain('reportBootstrapFailure(');
+    expect(code).toContain('process.exit(1)');
+  });
+
+  it('configureApp usa el adaptador JSON para los logs de Nest', () => {
+    const code = compactCodeWithoutComments(join(__dirname, 'app.setup.ts'));
     expect(code).toContain('app.useLogger(app.get(NestLoggerAdapter))');
   });
 

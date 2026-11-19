@@ -426,6 +426,20 @@ describe('RegisterInstallmentPaymentUseCase', () => {
 });
 
 describe('RegisterInstallmentPaymentUseCase: logs', () => {
+  it('logger roto tras el commit: la operación igual responde éxito (sin 500 ni reintento duplicado)', async () => {
+    const { useCase, logger } = setup();
+    logger.breakWith(new Error('logger roto'));
+
+    const result = await useCase.execute(USER_ID, {
+      saleId: SALE_ID,
+      amount: 20_000,
+      method: PaymentMethodEnum.TRANSFER,
+    });
+
+    expect(result.isSuccess()).toBe(true);
+    expect(logger.events()).toEqual(['payment.installment.registered']);
+  });
+
   it('abono parcial: un solo payment.installment.registered (info) DESPUÉS de confirmar, con las claves exactas', async () => {
     const { useCase, logger } = setup();
 
@@ -463,7 +477,7 @@ describe('RegisterInstallmentPaymentUseCase: logs', () => {
     });
   });
 
-  it('fallo al guardar el pago (rollback): sin registered, con payment.installment.failed (error) y el error', async () => {
+  it('fallo al guardar el pago (rollback): sin registered, con payment.installment.failed (warn) sin el error', async () => {
     const { useCase, logger, repos } = setup();
     repos.paymentRepository.create.mockResolvedValueOnce(
       Result.fail(RepositoryError.timeout()),
@@ -474,9 +488,9 @@ describe('RegisterInstallmentPaymentUseCase: logs', () => {
     expect(result.isFailure()).toBe(true);
     expect(logger.events()).toEqual(['payment.installment.failed']);
     const entry = logger.find('payment.installment.failed');
-    expect(entry?.level).toBe('error');
+    expect(entry?.level).toBe('warn');
     expect(entry?.data).toEqual({ saleId: SALE_ID, code: 'TIMEOUT' });
-    expect(entry?.error).toBe(result.getError());
+    expect(entry?.error).toBeUndefined();
   });
 
   it('excepción inesperada -> payment.installment.failed con PAYMENT_CREATE_FAILED', async () => {

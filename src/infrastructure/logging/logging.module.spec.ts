@@ -114,12 +114,16 @@ describe('LoggingModule (integración HTTP sin BD)', () => {
       expect(res.headers['x-request-id']).toMatch(UUID);
     });
 
-    it('reutiliza el entrante si es seguro', async () => {
+    it('no adopta el del cliente: devuelve el propio y guarda el del cliente como clientRequestId', async () => {
       const res = await request(app.getHttpServer())
         .get('/probe/ok')
         .set('x-request-id', 'proxy-abc.123');
 
-      expect(res.headers['x-request-id']).toBe('proxy-abc.123');
+      expect(res.headers['x-request-id']).toMatch(UUID);
+      expect(byEvent('probe.inside')[0]).toMatchObject({
+        requestId: res.headers['x-request-id'],
+        clientRequestId: 'proxy-abc.123',
+      });
     });
 
     it('lo reemplaza si no es seguro', async () => {
@@ -178,19 +182,19 @@ describe('LoggingModule (integración HTTP sin BD)', () => {
       });
     });
 
-    it('5xx (excepción no controlada) → error', async () => {
+    it('5xx → warn (la única línea error de un 5xx es la del filtro, http.server_error)', async () => {
       await request(app.getHttpServer()).get('/probe/boom').expect(500);
       await waitForAccessLog();
 
       const [access] = byEvent('http.request.completed');
       expect(access).toMatchObject({
-        level: 'error',
+        level: 'warn',
         data: { statusCode: 500, path: '/probe/boom' },
       });
-      const errorLines = lines.filter(
+      const accessLines = lines.filter(
         ({ line }) => JSON.parse(line).event === 'http.request.completed',
       );
-      expect(errorLines[0].level).toBe('error');
+      expect(accessLines[0].level).toBe('warn');
     });
 
     it('ruta inexistente (404) también se registra', async () => {
@@ -223,16 +227,13 @@ describe('LoggingModule (integración HTTP sin BD)', () => {
       );
       await waitForAccessLog(3);
 
-      expect(responses.map((r) => r.headers['x-request-id'])).toEqual([
-        'a1',
-        'b2',
-        'c3',
-      ]);
+      const ids = responses.map((r) => r.headers['x-request-id']);
+      expect(new Set(ids).size).toBe(3);
       for (const entry of byEvent('probe.inside')) {
-        expect(entry.userId).toBe(`user-${entry.requestId}`);
+        expect(entry.userId).toBe(`user-${entry.clientRequestId}`);
       }
       for (const entry of byEvent('http.request.completed')) {
-        expect(entry.userId).toBe(`user-${entry.requestId}`);
+        expect(entry.userId).toBe(`user-${entry.clientRequestId}`);
       }
     });
   });

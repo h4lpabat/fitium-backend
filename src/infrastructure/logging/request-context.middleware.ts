@@ -2,16 +2,21 @@ import { Injectable, NestMiddleware } from '@nestjs/common';
 import { Request, Response } from 'express';
 import { AppLogger, LogData } from 'src/application/shared/app-logger';
 import {
+  createRequestContext,
   REQUEST_ID_HEADER,
   RequestContextStore,
-  resolveRequestId,
   runWithRequestContext,
 } from './request-context';
 
+/** Contexto ya asignado a la petición (por una pasada anterior). */
+const CONTEXT = Symbol('requestContext');
+type RequestWithContext = Request & { [CONTEXT]?: RequestContextStore };
+
 /**
- * Primer eslabón de cada petición HTTP:
- * 1. Resuelve el `x-request-id` (entrante seguro o UUID nuevo) y lo devuelve
- *    en la respuesta.
+ * Primer eslabón de cada petición HTTP (main.ts lo registra con `app.use`
+ * ANTES de los body-parsers, ver app.setup.ts):
+ * 1. Genera el `requestId` (UUID propio; el `x-request-id` del cliente, si es
+ *    seguro, queda como `clientRequestId`) y lo devuelve en la respuesta.
  * 2. Ejecuta el resto de la cadena (guards, interceptores, handler, filtro de
  *    excepciones) dentro del contexto AsyncLocalStorage de la petición.
  * 3. Escribe UNA entrada de acceso al terminar la respuesta.
@@ -19,15 +24,27 @@ import {
  * Por qué middleware y no interceptor: el interceptor no se ejecuta si falla
  * un guard (401/403), ni para rutas inexistentes (404), y no ve el status que
  * fija el filtro de excepciones. `res.on('finish')` cubre todos los casos.
+ *
+ * Idempotente: LoggingModule también lo registra en sus rutas (para las apps
+ * de prueba que no usan configureApp). En la segunda pasada sobre la misma
+ * petición no crea otro contexto ni otra línea de acceso: solo vuelve a entrar
+ * en el contexto existente, lo que además lo restaura tras el body-parser
+ * (cuyos callbacks de stream pueden no conservar el AsyncLocalStorage).
  */
 @Injectable()
 export class RequestContextMiddleware implements NestMiddleware {
   constructor(private readonly logger: AppLogger) {}
 
   use(req: Request, res: Response, next: (error?: unknown) => void): void {
-    const store: RequestContextStore = {
-      requestId: resolveRequestId(req.headers[REQUEST_ID_HEADER]),
-    };
+    const tagged = req as RequestWithContext;
+    const existing = tagged[CONTEXT];
+    if (existing) {
+      runWithRequestContext(existing, () => next());
+      return;
+    }
+
+    const store = createRequestContext(req.headers[REQUEST_ID_HEADER]);
+    tagged[CONTEXT] = store;
     res.setHeader(REQUEST_ID_HEADER, store.requestId);
 
     const startedAt = process.hrtime.bigint();
@@ -69,14 +86,21 @@ export class RequestContextMiddleware implements NestMiddleware {
     };
 
     if (aborted) {
-      this.logger.warn('http.request.aborted', data);
+      // Sin cabecera enviada no hubo respuesta: res.statusCode sería el 200
+      // por defecto, no un status real.
+      const responseSent = res.headersSent === true;
+      this.logger.warn('http.request.aborted', {
+        ...data,
+        statusCode: responseSent ? res.statusCode : null,
+        responseSent,
+      });
       return;
     }
 
     const event = 'http.request.completed';
-    if (res.statusCode >= 500) {
-      this.logger.error(event, data);
-    } else if (res.statusCode >= 400) {
+    // 5xx también en warn: la línea error de un 5xx es `http.server_error`
+    // (filtro de excepciones), con el stack y el mismo requestId.
+    if (res.statusCode >= 400) {
       this.logger.warn(event, data);
     } else {
       this.logger.info(event, data);
