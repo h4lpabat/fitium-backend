@@ -1,13 +1,20 @@
 import { createHash } from 'node:crypto';
 import { AuthErrorCode } from 'src/application/errors/error-codes';
+import { FakeAppLogger } from 'src/application/shared/testing/fake-app-logger';
 import { PasswordHasher } from 'src/domain/services/password-hasher.service';
+import { Result } from 'src/shared/result';
+import { RepositoryError } from 'src/domain/errors/repository.error';
+import { loginFingerprint } from './login-fingerprint';
 import { LoginUseCase } from './login.use-case';
 import { RefreshTokenUseCase } from './refresh-token.use-case';
 import {
   FakeTokenService,
   InMemoryUserRepository,
+  USER_ID,
   makeRow,
 } from './testing/auth-fakes-spec';
+
+const FINGERPRINT_KEY = 'clave-huella-login-spec';
 
 const sha256 = (value: string) =>
   createHash('sha256').update(value, 'utf8').digest('hex');
@@ -30,12 +37,14 @@ describe('LoginUseCase', () => {
   let repo: InMemoryUserRepository;
   let hasher: FakePasswordHasher;
   let useCase: LoginUseCase;
+  let logger: FakeAppLogger;
 
   beforeEach(() => {
     tokens = new FakeTokenService();
     hasher = new FakePasswordHasher();
     repo = new InMemoryUserRepository(makeRow({ tokenVersion: 5 }));
-    useCase = new LoginUseCase(repo, hasher, tokens);
+    logger = new FakeAppLogger();
+    useCase = new LoginUseCase(repo, hasher, tokens, logger, FINGERPRINT_KEY);
   });
 
   it('guarda el sha256 del refresh (no bcrypt) y su expiración', async () => {
@@ -67,7 +76,7 @@ describe('LoginUseCase', () => {
       email: 'ana@example.com',
       password: 'Secreta123!',
     });
-    const refresh = new RefreshTokenUseCase(repo, tokens);
+    const refresh = new RefreshTokenUseCase(repo, tokens, new FakeAppLogger());
 
     const result = await refresh.execute({
       refreshToken: login.getValue().refreshToken,
@@ -98,7 +107,7 @@ describe('LoginUseCase', () => {
     const credentials = { email: 'ana@example.com', password: 'Secreta123!' };
 
     it('un segundo login cierra la sesión anterior: su refresh da SESSION_REVOKED sin tocar la nueva', async () => {
-      const refresh = new RefreshTokenUseCase(repo, tokens);
+      const refresh = new RefreshTokenUseCase(repo, tokens, new FakeAppLogger());
 
       const deviceA = await useCase.execute(credentials);
       expect(deviceA.isSuccess()).toBe(true);
@@ -158,7 +167,7 @@ describe('LoginUseCase', () => {
     });
 
     it('reutilización real (misma tokenVersion, hash ya rotado) sigue revocando todo', async () => {
-      const refresh = new RefreshTokenUseCase(repo, tokens);
+      const refresh = new RefreshTokenUseCase(repo, tokens, new FakeAppLogger());
       const login = await useCase.execute(credentials);
       const original = login.getValue().refreshToken;
 
@@ -193,5 +202,140 @@ describe('LoginUseCase', () => {
     expect(result.isFailure()).toBe(true);
     expect(result.getError().code).toBe(AuthErrorCode.INVALID_CREDENTIALS);
     expect(repo.row!.hashedRefreshToken).toBeNull();
+  });
+  describe('auditoría (logs)', () => {
+    const credentials = { email: 'ana@example.com', password: 'Secreta123!' };
+    const fingerprint = loginFingerprint('ana@example.com', FINGERPRINT_KEY);
+
+    /** Nada del correo ni de la contraseña puede aparecer en ninguna entrada. */
+    function expectNoPersonalData(): void {
+      const serialized = JSON.stringify(logger.entries);
+      expect(serialized).not.toContain('ana@example.com');
+      expect(serialized.toLowerCase()).not.toContain('ana@');
+      expect(serialized).not.toContain('Secreta123!');
+      expect(serialized).not.toContain('otra-clave');
+      expect(serialized).not.toContain('Ana Pérez');
+    }
+
+    it('rechaza una clave de huella vacía al construirse', () => {
+      expect(
+        () => new LoginUseCase(repo, hasher, tokens, logger, ''),
+      ).toThrow();
+    });
+
+    it('login correcto → info auth.login.succeeded con userId y si reemplazó una sesión activa', async () => {
+      const result = await useCase.execute(credentials);
+
+      expect(result.isSuccess()).toBe(true);
+      expect(logger.events()).toEqual(['auth.login.succeeded']);
+      const entry = logger.find('auth.login.succeeded')!;
+      expect(entry.level).toBe('info');
+      expect(entry.data).toEqual({
+        userId: USER_ID,
+        replacedActiveSession: false,
+      });
+      expectNoPersonalData();
+      // Ni los tokens emitidos.
+      const serialized = JSON.stringify(logger.entries);
+      expect(serialized).not.toContain(result.getValue().accessToken);
+      expect(serialized).not.toContain(result.getValue().refreshToken);
+    });
+
+    it('un segundo login registra replacedActiveSession = true (cerró la sesión del otro dispositivo)', async () => {
+      await useCase.execute(credentials);
+      logger.clear();
+
+      await useCase.execute(credentials);
+
+      expect(logger.find('auth.login.succeeded')!.data).toEqual({
+        userId: USER_ID,
+        replacedActiveSession: true,
+      });
+    });
+
+    it('correo desconocido → warn auth.login.failed unknown_user con huella y SIN userId', async () => {
+      const result = await useCase.execute({
+        email: '  Nadie@Example.com ',
+        password: 'Secreta123!',
+      });
+
+      expect(result.isFailure()).toBe(true);
+      expect(logger.events()).toEqual(['auth.login.failed']);
+      const entry = logger.find('auth.login.failed')!;
+      expect(entry.level).toBe('warn');
+      expect(entry.data).toEqual({
+        reason: 'unknown_user',
+        loginFingerprint: loginFingerprint('nadie@example.com', FINGERPRINT_KEY),
+      });
+      expect(JSON.stringify(logger.entries).toLowerCase()).not.toContain(
+        'nadie',
+      );
+    });
+
+    it('contraseña incorrecta → warn auth.login.failed bad_credentials con huella y userId', async () => {
+      const result = await useCase.execute({
+        email: 'ana@example.com',
+        password: 'otra-clave',
+      });
+
+      expect(result.isFailure()).toBe(true);
+      expect(logger.events()).toEqual(['auth.login.failed']);
+      const entry = logger.find('auth.login.failed')!;
+      expect(entry.level).toBe('warn');
+      expect(entry.data).toEqual({
+        reason: 'bad_credentials',
+        loginFingerprint: fingerprint,
+        userId: USER_ID,
+      });
+      expectNoPersonalData();
+    });
+
+    it('cuenta desactivada → warn auth.login.failed inactive_user', async () => {
+      repo.row!.isActive = false;
+
+      const result = await useCase.execute(credentials);
+
+      expect(result.isFailure()).toBe(true);
+      expect(logger.events()).toEqual(['auth.login.failed']);
+      const entry = logger.find('auth.login.failed')!;
+      expect(entry.level).toBe('warn');
+      expect(entry.data).toEqual({
+        reason: 'inactive_user',
+        loginFingerprint: fingerprint,
+        userId: USER_ID,
+      });
+      expectNoPersonalData();
+    });
+
+    it('CAS perdido (sesión cambiada durante el login) → warn session_conflict y NO succeeded', async () => {
+      repo.beforeStartSession = async () => {
+        await repo.revokeAllSessions(USER_ID);
+      };
+
+      const result = await useCase.execute(credentials);
+
+      expect(result.isFailure()).toBe(true);
+      expect(logger.events()).toEqual(['auth.login.failed']);
+      expect(logger.find('auth.login.failed')!.data).toEqual({
+        reason: 'session_conflict',
+        loginFingerprint: fingerprint,
+        userId: USER_ID,
+      });
+    });
+
+    it('fallo de infraestructura (bcrypt o BD) → sin eventos auth.login.* (el 5xx lo registra el filtro)', async () => {
+      hasher.compare = async () => {
+        throw new Error('bcrypt caído');
+      };
+      const bcryptFailure = await useCase.execute(credentials);
+      expect(bcryptFailure.isFailure()).toBe(true);
+
+      repo.findByEmail = async () =>
+        Result.fail(RepositoryError.unavailable('BD caída'));
+      const dbFailure = await useCase.execute(credentials);
+      expect(dbFailure.isFailure()).toBe(true);
+
+      expect(logger.entries).toEqual([]);
+    });
   });
 });

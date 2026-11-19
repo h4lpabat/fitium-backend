@@ -5,6 +5,7 @@ import {
   fromDomainError,
   fromRepositoryError,
 } from 'src/application/errors/error.mapper';
+import { AppLogger } from 'src/application/shared/app-logger';
 
 /**
  * Cierra la sesión del dispositivo que hace la petición.
@@ -16,7 +17,10 @@ import {
  * logout responde éxito de forma idempotente: el dispositivo ya está fuera.
  */
 export class LogoutUseCase {
-  constructor(private readonly userRepository: UserRepository) {}
+  constructor(
+    private readonly userRepository: UserRepository,
+    private readonly logger: AppLogger,
+  ) {}
 
   /**
    * @param id `sub` del access token.
@@ -40,6 +44,7 @@ export class LogoutUseCase {
 
     // La sesión de este token ya no es la vigente: nada que cerrar.
     if (user.tokenVersion !== tokenVersion) {
+      this.logSucceeded(false);
       return Result.ok(undefined);
     }
 
@@ -64,6 +69,16 @@ export class LogoutUseCase {
       return Result.fail(fromRepositoryError(saveResult.getError()));
     }
 
+    this.logSucceeded(saveResult.getValue());
     return Result.ok(undefined);
+  }
+
+  /**
+   * `auth.logout.succeeded` (info). El userId del actor lo añade el logger desde
+   * el contexto de la petición. `sessionClosed = false`: el logout fue
+   * idempotente (la sesión de este token ya había sido reemplazada o revocada).
+   */
+  private logSucceeded(sessionClosed: boolean): void {
+    this.logger.info('auth.logout.succeeded', { sessionClosed });
   }
 }
