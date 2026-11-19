@@ -19,6 +19,8 @@ const PRODUCT_ID = '11111111-1111-4111-8111-111111111111';
 const USER_ID = '22222222-2222-4222-8222-222222222222';
 const CATEGORY_ID = '33333333-3333-4333-8333-333333333333';
 const MOVEMENT_ID = '44444444-4444-4444-8444-444444444444';
+/** Stock que devolvería una lectura SIN bloqueo (obsoleta). */
+const STALE_UNLOCKED_STOCK = 999;
 
 function makeProduct(stock: number): Product {
   return Product.fromPersistence({
@@ -36,17 +38,28 @@ function makeProduct(stock: number): Product {
 /**
  * Repositorio de producto en memoria que imita las operaciones atómicas:
  * `decreaseStock` falla con INSUFFICIENT_STOCK si no alcanza.
+ *
+ * `findByIdForUpdate` devuelve el stock "bloqueado" (`state.stock`);
+ * `findById` (lectura sin bloqueo) devuelve un valor distinto a propósito
+ * para detectar si el caso de uso calcula el delta con una lectura obsoleta.
+ * `trace` registra el orden de las llamadas respecto a la transacción.
  */
-function makeProductRepository(stock: number | null) {
+function makeProductRepository(stock: number | null, trace: string[] = []) {
   const state = { stock: stock ?? 0 };
 
   return {
     state,
     findById: jest.fn(async () =>
       Result.ok<Product | null, RepositoryError>(
-        stock === null ? null : makeProduct(state.stock),
+        stock === null ? null : makeProduct(STALE_UNLOCKED_STOCK),
       ),
     ),
+    findByIdForUpdate: jest.fn(async () => {
+      trace.push('findByIdForUpdate');
+      return Result.ok<Product | null, RepositoryError>(
+        stock === null ? null : makeProduct(state.stock),
+      );
+    }),
     increaseStock: jest.fn(async (_id: string, quantity: number) => {
       state.stock += quantity;
       return Result.ok<void, RepositoryError>(undefined);
@@ -101,31 +114,41 @@ function makeUserRepository() {
 
 /** UnitOfWork falso con la misma semántica que PrismaUnitOfWork. */
 class FakeUnitOfWork extends UnitOfWork {
-  constructor(private readonly repos: UnitOfWorkRepositories) {
+  constructor(
+    private readonly repos: UnitOfWorkRepositories,
+    private readonly trace: string[] = [],
+  ) {
     super();
   }
 
   async execute<T>(
     work: (repos: UnitOfWorkRepositories) => Promise<T>,
   ): Promise<Result<T, Error>> {
+    this.trace.push('tx:begin');
     try {
       return Result.ok(await work(this.repos));
     } catch (error) {
       return Result.fail(error as Error);
+    } finally {
+      this.trace.push('tx:end');
     }
   }
 }
 
 function setup(stock: number | null) {
-  const productRepository = makeProductRepository(stock);
+  const trace: string[] = [];
+  const productRepository = makeProductRepository(stock, trace);
   const inventoryMovementRepository = makeMovementRepository();
   const userRepository = makeUserRepository();
 
-  const unitOfWork = new FakeUnitOfWork({
-    productRepository,
-    inventoryMovementRepository,
-    userRepository,
-  } as unknown as UnitOfWorkRepositories);
+  const unitOfWork = new FakeUnitOfWork(
+    {
+      productRepository,
+      inventoryMovementRepository,
+      userRepository,
+    } as unknown as UnitOfWorkRepositories,
+    trace,
+  );
 
   const logger = new FakeAppLogger();
 
@@ -134,6 +157,7 @@ function setup(stock: number | null) {
     logger,
     productRepository,
     inventoryMovementRepository,
+    trace,
   };
 }
 
@@ -252,6 +276,72 @@ describe('CreateAdjustmentInventoryMovementUseCase', () => {
     expect(inventoryMovementRepository.create).not.toHaveBeenCalled();
   });
 
+  it('calcula el delta con el stock de la lectura BLOQUEADA, no con una lectura sin bloqueo', async () => {
+    // Conteo físico = 10; la fila bloqueada tiene 11 (p. ej. una entrada
+    // confirmada justo antes). Una lectura sin bloqueo diría 999.
+    const { useCase, productRepository, inventoryMovementRepository } =
+      setup(11);
+
+    const result = await useCase.execute(USER_ID, {
+      productId: PRODUCT_ID,
+      targetStock: 10,
+    });
+
+    expect(result.isSuccess()).toBe(true);
+    expect(productRepository.findByIdForUpdate).toHaveBeenCalledWith(
+      PRODUCT_ID,
+    );
+    expect(productRepository.findById).not.toHaveBeenCalled();
+    expect(productRepository.decreaseStock).toHaveBeenCalledWith(PRODUCT_ID, 1);
+    expect(productRepository.state.stock).toBe(10);
+
+    const movement = inventoryMovementRepository.create.mock
+      .calls[0][0] as InventoryMovement;
+    expect(movement.quantity).toBe(-1);
+  });
+
+  it('la lectura bloqueante ocurre DENTRO de la transacción', async () => {
+    const { useCase, trace } = setup(20);
+
+    await useCase.execute(USER_ID, { productId: PRODUCT_ID, targetStock: 25 });
+
+    expect(trace).toEqual(['tx:begin', 'findByIdForUpdate', 'tx:end']);
+  });
+
+  it('stock bloqueado igual al objetivo: STOCK_UNCHANGED (sin mirar lecturas sin bloqueo)', async () => {
+    const { useCase, productRepository, inventoryMovementRepository } =
+      setup(7);
+
+    const result = await useCase.execute(USER_ID, {
+      productId: PRODUCT_ID,
+      targetStock: 7,
+    });
+
+    expect(result.isFailure()).toBe(true);
+    expect(result.getError().code).toBe(InventoryErrorCode.STOCK_UNCHANGED);
+    expect(productRepository.increaseStock).not.toHaveBeenCalled();
+    expect(productRepository.decreaseStock).not.toHaveBeenCalled();
+    expect(inventoryMovementRepository.create).not.toHaveBeenCalled();
+  });
+
+  it('fallo de la lectura bloqueante: se propaga y no toca stock', async () => {
+    const { useCase, productRepository, inventoryMovementRepository } =
+      setup(20);
+    productRepository.findByIdForUpdate.mockResolvedValueOnce(
+      Result.fail(RepositoryError.unavailable()),
+    );
+
+    const result = await useCase.execute(USER_ID, {
+      productId: PRODUCT_ID,
+      targetStock: 25,
+    });
+
+    expect(result.isFailure()).toBe(true);
+    expect(result.getError().kind).toBe('INFRASTRUCTURE');
+    expect(productRepository.increaseStock).not.toHaveBeenCalled();
+    expect(inventoryMovementRepository.create).not.toHaveBeenCalled();
+  });
+
   it('producto inexistente -> NOT_FOUND sin tocar stock', async () => {
     const { useCase, productRepository, inventoryMovementRepository } =
       setup(null);
@@ -263,6 +353,9 @@ describe('CreateAdjustmentInventoryMovementUseCase', () => {
 
     expect(result.isFailure()).toBe(true);
     expect(result.getError().kind).toBe('NOT_FOUND');
+    expect(productRepository.findByIdForUpdate).toHaveBeenCalledWith(
+      PRODUCT_ID,
+    );
     expect(productRepository.decreaseStock).not.toHaveBeenCalled();
     expect(productRepository.increaseStock).not.toHaveBeenCalled();
     expect(inventoryMovementRepository.create).not.toHaveBeenCalled();
@@ -323,6 +416,20 @@ describe('CreateAdjustmentInventoryMovementUseCase (logs)', () => {
         error: undefined,
       },
     ]);
+  });
+
+  it('observedStock es el stock BLOQUEADO (exacto), no una lectura sin bloqueo', async () => {
+    const { useCase, logger } = setup(11);
+
+    await useCase.execute(USER_ID, { productId: PRODUCT_ID, targetStock: 10 });
+
+    expect(logger.find('inventory.adjustment.registered')?.data).toEqual({
+      movementId: MOVEMENT_ID,
+      productId: PRODUCT_ID,
+      delta: -1,
+      observedStock: 11,
+      targetStock: 10,
+    });
   });
 
   it('objetivo igual al stock (400): no registra nada', async () => {

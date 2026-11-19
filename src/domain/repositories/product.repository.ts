@@ -18,6 +18,20 @@ export interface ProductRepository {
   findById(id: string): Promise<Result<Product | null, RepositoryError>>;
 
   /**
+   * Lee el producto BLOQUEANDO su fila hasta el fin de la transacción
+   * (`SELECT ... FOR NO KEY UPDATE`). Solo tiene sentido dentro de
+   * `UnitOfWork.execute`; fuera de una transacción el bloqueo se libera al
+   * terminar la sentencia.
+   *
+   * Mientras dure la transacción, ninguna otra puede cambiar el stock de ese
+   * producto (ventas, entradas, ajustes esperan), así que el stock devuelto es
+   * exacto para calcular un delta. Devuelve `null` si no existe.
+   */
+  findByIdForUpdate(
+    id: string,
+  ): Promise<Result<Product | null, RepositoryError>>;
+
+  /**
    * Suma `quantity` unidades al stock de forma atómica
    * (`UPDATE products SET stock = stock + $n WHERE id = $id`).
    *

@@ -24,9 +24,21 @@ function setup() {
     update: jest.fn(),
     updateMany: jest.fn(),
   };
-  const prisma = { product: delegate } as unknown as PrismaService;
+  const $queryRaw = jest.fn();
+  const prisma = { product: delegate, $queryRaw } as unknown as PrismaService;
 
-  return { repository: new PrismaProductRepository(prisma), delegate };
+  return {
+    repository: new PrismaProductRepository(prisma),
+    delegate,
+    $queryRaw,
+  };
+}
+
+/** Reconstruye el SQL de una llamada con plantilla etiquetada. */
+function sqlOf(call: unknown[]): { text: string; values: unknown[] } {
+  const [strings, ...values] = call as [TemplateStringsArray, ...unknown[]];
+  const text = strings.join('?').replace(/\s+/g, ' ');
+  return { text, values };
 }
 
 describe('PrismaProductRepository (operaciones de stock)', () => {
@@ -111,4 +123,127 @@ describe('PrismaProductRepository (operaciones de stock)', () => {
       expect(delegate.updateMany).not.toHaveBeenCalled();
     },
   );
+});
+
+describe('PrismaProductRepository.findByIdForUpdate (lectura con bloqueo de fila)', () => {
+  it('bloquea la fila con FOR NO KEY UPDATE y pasa el id como parámetro', async () => {
+    const { repository, $queryRaw } = setup();
+    $queryRaw.mockResolvedValue([record(11)]);
+
+    await repository.findByIdForUpdate(PRODUCT_ID);
+
+    expect($queryRaw).toHaveBeenCalledTimes(1);
+    const { text, values } = sqlOf($queryRaw.mock.calls[0]);
+    expect(text).toContain('FROM "products"');
+    expect(text).toContain('WHERE "id" = ?::uuid');
+    expect(text).toContain('FOR NO KEY UPDATE');
+    // Parametrizado: el id NO está concatenado en el texto SQL.
+    expect(text).not.toContain(PRODUCT_ID);
+    expect(values).toEqual([PRODUCT_ID]);
+  });
+
+  it('selecciona las columnas con los nombres del modelo (snake_case -> camelCase)', async () => {
+    const { repository, $queryRaw } = setup();
+    $queryRaw.mockResolvedValue([record(11)]);
+
+    await repository.findByIdForUpdate(PRODUCT_ID);
+
+    const { text } = sqlOf($queryRaw.mock.calls[0]);
+    expect(text).toContain('"category_id" AS "categoryId"');
+    expect(text).toContain('"is_active" AS "isActive"');
+    expect(text).toContain('"created_at" AS "createdAt"');
+    expect(text).toContain('"updated_at" AS "updatedAt"');
+    expect(text).toContain('"stock"');
+    expect(text).toContain('"price"');
+    expect(text).toContain('"name"');
+  });
+
+  it('mapea la fila bloqueada a la entidad de dominio', async () => {
+    const { repository, $queryRaw } = setup();
+    $queryRaw.mockResolvedValue([record(11)]);
+
+    const result = await repository.findByIdForUpdate(PRODUCT_ID);
+
+    expect(result.isSuccess()).toBe(true);
+    const product = result.getValue() as Product;
+    expect(product).toBeInstanceOf(Product);
+    expect(product.id).toBe(PRODUCT_ID);
+    expect(product.categoryId).toBe(CATEGORY_ID);
+    expect(product.stock).toBe(11);
+    expect(product.price).toBe(150_000);
+    expect(product.isActive).toBe(true);
+  });
+
+  it('normaliza el id (trim + minúsculas) antes de consultar', async () => {
+    const { repository, $queryRaw } = setup();
+    $queryRaw.mockResolvedValue([record(11)]);
+
+    await repository.findByIdForUpdate(`  ${PRODUCT_ID.toUpperCase()}  `);
+
+    expect(sqlOf($queryRaw.mock.calls[0]).values).toEqual([PRODUCT_ID]);
+  });
+
+  it('devuelve null si el producto no existe', async () => {
+    const { repository, $queryRaw } = setup();
+    $queryRaw.mockResolvedValue([]);
+
+    const result = await repository.findByIdForUpdate(PRODUCT_ID);
+
+    expect(result.isSuccess()).toBe(true);
+    expect(result.getValue()).toBeNull();
+  });
+
+  it.each(['', 'no-es-un-uuid', "x'; DROP TABLE products; --"])(
+    'id no válido (%p) -> VALIDATION sin tocar la BD (evita abortar la transacción)',
+    async (id) => {
+      const { repository, $queryRaw } = setup();
+
+      const result = await repository.findByIdForUpdate(id);
+
+      expect(result.isFailure()).toBe(true);
+      expect(result.getError().code).toBe('VALIDATION');
+      expect($queryRaw).not.toHaveBeenCalled();
+    },
+  );
+
+  it('deadlock / conflicto de transacción (P2010 con SQLSTATE 40P01) -> UNAVAILABLE vía mapPrismaError', async () => {
+    const { repository, $queryRaw } = setup();
+    $queryRaw.mockRejectedValue(
+      new Prisma.PrismaClientKnownRequestError('Raw query failed', {
+        code: 'P2010',
+        clientVersion: 'test',
+        meta: { code: '40P01' },
+      }),
+    );
+
+    const result = await repository.findByIdForUpdate(PRODUCT_ID);
+
+    expect(result.isFailure()).toBe(true);
+    expect(result.getError().code).toBe('UNAVAILABLE');
+  });
+
+  it('error inesperado de la BD -> UNKNOWN (no lanza)', async () => {
+    const { repository, $queryRaw } = setup();
+    $queryRaw.mockRejectedValue(new Error('boom'));
+
+    const result = await repository.findByIdForUpdate(PRODUCT_ID);
+
+    expect(result.isFailure()).toBe(true);
+    expect(result.getError().code).toBe('UNKNOWN');
+  });
+
+  it('fila persistida corrupta -> UNKNOWN', async () => {
+    const { repository, $queryRaw } = setup();
+    const corruptPrice = {
+      valueOf(): number {
+        throw new Error('Decimal corrupto');
+      },
+    };
+    $queryRaw.mockResolvedValue([{ ...record(11), price: corruptPrice }]);
+
+    const result = await repository.findByIdForUpdate(PRODUCT_ID);
+
+    expect(result.isFailure()).toBe(true);
+    expect(result.getError().code).toBe('UNKNOWN');
+  });
 });
