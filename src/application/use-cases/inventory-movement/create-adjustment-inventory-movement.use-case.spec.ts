@@ -54,7 +54,7 @@ function makeProductRepository(stock: number | null, trace: string[] = []) {
         stock === null ? null : makeProduct(STALE_UNLOCKED_STOCK),
       ),
     ),
-    findByIdForUpdate: jest.fn(async (_id: string) => {
+    findByIdForUpdate: jest.fn(async () => {
       trace.push('findByIdForUpdate');
       return Result.ok<Product | null, RepositoryError>(
         stock === null ? null : makeProduct(state.stock),
