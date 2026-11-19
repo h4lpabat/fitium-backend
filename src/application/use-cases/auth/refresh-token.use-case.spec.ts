@@ -300,7 +300,7 @@ describe('RefreshTokenUseCase', () => {
       });
     });
 
-    it('tokenVersion distinta (sesión revocada) → warn auth.refresh.rejected session_revoked', async () => {
+    it('tokenVersion distinta (otro login reemplazó la sesión: flujo normal) → info auth.refresh.rejected session_revoked', async () => {
       const oldVersion = tokens.issueRefresh({
         sub: USER_ID,
         name: 'Ana Pérez',
@@ -310,6 +310,7 @@ describe('RefreshTokenUseCase', () => {
       await useCase.execute({ refreshToken: oldVersion });
 
       expect(logger.events()).toEqual(['auth.refresh.rejected']);
+      expect(logger.find('auth.refresh.rejected')!.level).toBe('info');
       expect(logger.find('auth.refresh.rejected')!.data).toEqual({
         userId: USER_ID,
         reason: 'session_revoked',
@@ -323,6 +324,7 @@ describe('RefreshTokenUseCase', () => {
       await useCase.execute({ refreshToken: currentRefresh });
 
       expect(logger.events()).toEqual(['auth.refresh.rejected']);
+      expect(logger.find('auth.refresh.rejected')!.level).toBe('warn');
       expect(logger.find('auth.refresh.rejected')!.data).toEqual({
         userId: USER_ID,
         reason: 'session_expired',
