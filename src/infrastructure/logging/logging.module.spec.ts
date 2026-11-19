@@ -178,19 +178,19 @@ describe('LoggingModule (integración HTTP sin BD)', () => {
       });
     });
 
-    it('5xx (excepción no controlada) → error', async () => {
+    it('5xx → warn (la única línea error de un 5xx es la del filtro, http.server_error)', async () => {
       await request(app.getHttpServer()).get('/probe/boom').expect(500);
       await waitForAccessLog();
 
       const [access] = byEvent('http.request.completed');
       expect(access).toMatchObject({
-        level: 'error',
+        level: 'warn',
         data: { statusCode: 500, path: '/probe/boom' },
       });
-      const errorLines = lines.filter(
+      const accessLines = lines.filter(
         ({ line }) => JSON.parse(line).event === 'http.request.completed',
       );
-      expect(errorLines[0].level).toBe('error');
+      expect(accessLines[0].level).toBe('warn');
     });
 
     it('ruta inexistente (404) también se registra', async () => {

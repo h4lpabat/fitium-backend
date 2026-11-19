@@ -158,7 +158,7 @@ describe('OpenCashRegisterUseCase', () => {
       ]);
     });
 
-    it('fallo de infraestructura: error cash_register.open.failed con el error y sin opened', async () => {
+    it('fallo de infraestructura: warn cash_register.open.failed sin el error ni opened', async () => {
       const { delegate, logger, useCase } = setup();
       delegate.findFirst.mockRejectedValue(new Error('conexión caída'));
 
@@ -167,10 +167,10 @@ describe('OpenCashRegisterUseCase', () => {
       expect(logger.has('cash_register.opened')).toBe(false);
       expect(logger.entries).toHaveLength(1);
       const entry = logger.entries[0];
-      expect(entry.level).toBe('error');
+      expect(entry.level).toBe('warn');
       expect(entry.event).toBe('cash_register.open.failed');
       expect(entry.data).toEqual({ code: result.getError().code });
-      expect(entry.error).toBe(result.getError());
+      expect(entry.error).toBeUndefined();
     });
 
     it('monto inicial inválido (400): no registra nada', async () => {

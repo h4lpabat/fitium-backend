@@ -76,6 +76,22 @@ describe('RequestContextMiddleware', () => {
     });
   });
 
+  it('5xx → warn http.request.completed (el error ya lo registra el filtro)', () => {
+    const { middleware, req, res, logger } = setup();
+    middleware.use(req, res as unknown as Response, () => undefined);
+
+    res.statusCode = 503;
+    res.writableFinished = true;
+    res.emit('finish');
+
+    expect(logger.entries).toHaveLength(1);
+    expect(logger.entries[0]).toMatchObject({
+      level: 'warn',
+      event: 'http.request.completed',
+      data: { statusCode: 503 },
+    });
+  });
+
   it('si el logger lanza, la petición no se rompe', () => {
     const { req, res } = setup();
     const throwing = new FakeAppLogger();

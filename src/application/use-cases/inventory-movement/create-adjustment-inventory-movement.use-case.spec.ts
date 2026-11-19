@@ -350,7 +350,7 @@ describe('CreateAdjustmentInventoryMovementUseCase (logs)', () => {
     ]);
   });
 
-  it('fallo de BD al guardar el movimiento (rollback): error inventory.adjustment.failed y sin registered', async () => {
+  it('fallo de BD al guardar el movimiento (rollback): warn inventory.adjustment.failed y sin registered', async () => {
     const { useCase, logger, inventoryMovementRepository } = setup(20);
     inventoryMovementRepository.create.mockResolvedValueOnce(
       Result.fail(RepositoryError.unavailable()),
@@ -363,14 +363,14 @@ describe('CreateAdjustmentInventoryMovementUseCase (logs)', () => {
 
     expect(logger.entries).toHaveLength(1);
     const entry = logger.entries[0];
-    expect(entry.level).toBe('error');
+    expect(entry.level).toBe('warn');
     expect(entry.event).toBe('inventory.adjustment.failed');
     expect(entry.data).toEqual({
       productId: PRODUCT_ID,
       targetStock: 25,
       code: result.getError().code,
     });
-    expect(entry.error).toBe(result.getError());
+    expect(entry.error).toBeUndefined();
   });
 });
 

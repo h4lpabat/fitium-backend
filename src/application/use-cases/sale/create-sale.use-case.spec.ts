@@ -599,7 +599,7 @@ describe('Logs de registro de venta', () => {
     });
   });
 
-  it('rollback por fallo de repositorio: NO hay sale.registered y sí un sale.register.failed (error) con el error', async () => {
+  it('rollback por fallo de repositorio: NO hay sale.registered y sí un sale.register.failed (warn) sin el error', async () => {
     const { cash, logger, repos } = setup();
     const repoError = RepositoryError.unknown('boom');
     repos.inventoryMovementRepository.create.mockResolvedValueOnce(
@@ -616,7 +616,7 @@ describe('Logs de registro de venta', () => {
     expect(logger.has('sale.registered')).toBe(false);
     expect(logger.events()).toEqual(['sale.register.failed']);
     const entry = logger.find('sale.register.failed');
-    expect(entry?.level).toBe('error');
+    expect(entry?.level).toBe('warn');
     expect(entry?.data).toEqual({
       paymentType: PaymentTypeEnum.CASH,
       cashRegisterId: CASH_ID,
@@ -624,7 +624,7 @@ describe('Logs de registro de venta', () => {
       itemCount: 1,
       code: 'UNKNOWN',
     });
-    expect(entry?.error).toBe(result.getError());
+    expect(entry?.error).toBeUndefined();
   });
 
   it('una excepción inesperada (no ApplicationError) también se registra como sale.register.failed', async () => {

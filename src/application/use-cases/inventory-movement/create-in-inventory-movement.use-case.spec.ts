@@ -180,7 +180,7 @@ describe('CreateInInventoryMovementUseCase (logs)', () => {
     expect(logger.entries).toEqual([]);
   });
 
-  it('fallo de BD al guardar el movimiento (rollback): error inventory.stock_in.failed y sin registered', async () => {
+  it('fallo de BD al guardar el movimiento (rollback): warn inventory.stock_in.failed y sin registered', async () => {
     const { useCase, logger, inventoryMovementRepository } = setup();
     inventoryMovementRepository.create.mockResolvedValueOnce(
       Result.fail(RepositoryError.unavailable()),
@@ -193,14 +193,14 @@ describe('CreateInInventoryMovementUseCase (logs)', () => {
 
     expect(logger.entries).toHaveLength(1);
     const entry = logger.entries[0];
-    expect(entry.level).toBe('error');
+    expect(entry.level).toBe('warn');
     expect(entry.event).toBe('inventory.stock_in.failed');
     expect(entry.data).toEqual({
       productId: PRODUCT_ID,
       quantity: 5,
       code: result.getError().code,
     });
-    expect(entry.error).toBe(result.getError());
+    expect(entry.error).toBeUndefined();
   });
 });
 

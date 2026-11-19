@@ -1037,7 +1037,7 @@ describe('CancelSaleUseCase: logs', () => {
     expect(inactive.logger.entries).toEqual([]);
   });
 
-  it('fallo de repositorio a mitad (rollback): sin sale.cancelled, con sale.cancel.failed (error) y el error', async () => {
+  it('fallo de repositorio a mitad (rollback): sin sale.cancelled, con sale.cancel.failed (warn) sin el error', async () => {
     const { useCase, logger } = setup(undefined, 1);
 
     const result = await useCase.execute(CANCELLER_ID, SALE_ID, {
@@ -1047,9 +1047,9 @@ describe('CancelSaleUseCase: logs', () => {
     expect(result.isFailure()).toBe(true);
     expect(logger.events()).toEqual(['sale.cancel.failed']);
     const entry = logger.find('sale.cancel.failed');
-    expect(entry?.level).toBe('error');
+    expect(entry?.level).toBe('warn');
     expect(entry?.data).toEqual({ saleId: SALE_ID, code: 'UNKNOWN' });
-    expect(entry?.error).toBe(result.getError());
+    expect(entry?.error).toBeUndefined();
   });
 
   it('excepción inesperada -> sale.cancel.failed con SALE_CANCEL_FAILED', async () => {

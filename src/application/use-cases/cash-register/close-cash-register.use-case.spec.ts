@@ -309,7 +309,7 @@ describe('CloseCashRegisterUseCase', () => {
       expect(logger.entries).toEqual([]);
     });
 
-    it('fallo de BD en la transacción (rollback): error cash_register.close.failed y sin closed', async () => {
+    it('fallo de BD en la transacción (rollback): warn cash_register.close.failed y sin closed', async () => {
       const { useCase, logger, cashRegisterRepository } = setup({ cashSum: 0 });
       cashRegisterRepository.saveExpectedAmount.mockResolvedValueOnce(
         Result.fail(RepositoryError.unavailable()),
@@ -322,16 +322,16 @@ describe('CloseCashRegisterUseCase', () => {
       expect(result.getError().kind).toBe('INFRASTRUCTURE');
       expect(logger.entries).toHaveLength(1);
       const entry = logger.entries[0];
-      expect(entry.level).toBe('error');
+      expect(entry.level).toBe('warn');
       expect(entry.event).toBe('cash_register.close.failed');
       expect(entry.data).toEqual({
         cashRegisterId: CASH_ID,
         code: result.getError().code,
       });
-      expect(entry.error).toBe(result.getError());
+      expect(entry.error).toBeUndefined();
     });
 
-    it('error inesperado (bug) en la transacción: error cash_register.close.failed con CLOSE_FAILED', async () => {
+    it('error inesperado (bug) en la transacción: warn cash_register.close.failed con CLOSE_FAILED', async () => {
       const { useCase, logger, cashRegisterRepository } = setup({ cashSum: 0 });
       cashRegisterRepository.sumCashPayments.mockRejectedValueOnce(
         new TypeError('x is undefined'),
@@ -346,7 +346,7 @@ describe('CloseCashRegisterUseCase', () => {
         cashRegisterId: CASH_ID,
         code: CashRegisterErrorCode.CLOSE_FAILED,
       });
-      expect(logger.entries[0].error).toBe(result.getError());
+      expect(logger.entries[0].error).toBeUndefined();
     });
   });
 });
