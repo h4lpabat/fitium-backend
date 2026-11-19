@@ -9,6 +9,7 @@ import {
 } from 'src/application/errors/error.mapper';
 import { CashRegisterErrorCode } from 'src/application/errors/cash-register-error-codes';
 import { CashRegister } from 'src/domain/entities/cash-register.entity';
+import { AppLogger } from 'src/application/shared/app-logger';
 import { CashRegisterMapper } from 'src/application/mappers/cash-register.mapper';
 
 /**
@@ -23,6 +24,7 @@ import { CashRegisterMapper } from 'src/application/mappers/cash-register.mapper
 export class OpenCashRegisterUseCase {
   constructor(
     private readonly _cashRegisterRepository: CashRegisterRepository,
+    private readonly logger: AppLogger,
   ) {}
 
   async execute(

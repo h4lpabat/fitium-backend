@@ -1,4 +1,5 @@
 import { CashRegisterErrorCode } from 'src/application/errors/cash-register-error-codes';
+import { FakeAppLogger } from 'src/application/shared/testing/fake-app-logger';
 import { Prisma } from 'src/generated/prisma/client';
 import { PrismaCashRegisterRepository } from 'src/infrastructure/persistence/prisma/prisma-cash-register.repository';
 import { PrismaService } from 'src/prisma/prisma.service';
@@ -30,7 +31,13 @@ function setup() {
     cashRegister: delegate,
   } as unknown as PrismaService);
 
-  return { delegate, useCase: new OpenCashRegisterUseCase(repository) };
+  const logger = new FakeAppLogger();
+
+  return {
+    delegate,
+    logger,
+    useCase: new OpenCashRegisterUseCase(repository, logger),
+  };
 }
 
 describe('OpenCashRegisterUseCase', () => {
@@ -87,5 +94,93 @@ describe('OpenCashRegisterUseCase', () => {
     const result = await useCase.execute(USER_ID, { initialAmount: 50_000 });
 
     expect(result.getError().code).not.toBe(CashRegisterErrorCode.ALREADY_OPEN);
+  });
+
+  describe('logs', () => {
+    it('apertura correcta: info cash_register.opened con id y monto inicial', async () => {
+      const { delegate, logger, useCase } = setup();
+      delegate.findFirst.mockResolvedValue(null);
+      delegate.create.mockResolvedValue(openRecord());
+
+      await useCase.execute(USER_ID, { initialAmount: 50_000 });
+
+      expect(logger.entries).toEqual([
+        {
+          level: 'info',
+          event: 'cash_register.opened',
+          data: { cashRegisterId: CASH_ID, initialAmount: 50_000 },
+          error: undefined,
+        },
+      ]);
+    });
+
+    it('pre-chequeo: warn cash_register.open.rejected con la caja ya abierta y sin opened', async () => {
+      const { delegate, logger, useCase } = setup();
+      delegate.findFirst.mockResolvedValue(openRecord());
+
+      await useCase.execute(USER_ID, { initialAmount: 50_000 });
+
+      expect(logger.entries).toEqual([
+        {
+          level: 'warn',
+          event: 'cash_register.open.rejected',
+          data: {
+            code: CashRegisterErrorCode.ALREADY_OPEN,
+            openCashRegisterId: CASH_ID,
+          },
+          error: undefined,
+        },
+      ]);
+    });
+
+    it('apertura concurrente (P2002): warn cash_register.open.rejected sin id conocido y sin opened', async () => {
+      const { delegate, logger, useCase } = setup();
+      delegate.findFirst.mockResolvedValue(null);
+      delegate.create.mockRejectedValue(
+        new Prisma.PrismaClientKnownRequestError('Unique constraint failed', {
+          code: 'P2002',
+          clientVersion: 'test',
+        }),
+      );
+
+      await useCase.execute(USER_ID, { initialAmount: 50_000 });
+
+      expect(logger.entries).toEqual([
+        {
+          level: 'warn',
+          event: 'cash_register.open.rejected',
+          data: {
+            code: CashRegisterErrorCode.ALREADY_OPEN,
+            openCashRegisterId: null,
+          },
+          error: undefined,
+        },
+      ]);
+    });
+
+    it('fallo de infraestructura: error cash_register.open.failed con el error y sin opened', async () => {
+      const { delegate, logger, useCase } = setup();
+      delegate.findFirst.mockRejectedValue(new Error('conexión caída'));
+
+      const result = await useCase.execute(USER_ID, { initialAmount: 50_000 });
+
+      expect(logger.has('cash_register.opened')).toBe(false);
+      expect(logger.entries).toHaveLength(1);
+      const entry = logger.entries[0];
+      expect(entry.level).toBe('error');
+      expect(entry.event).toBe('cash_register.open.failed');
+      expect(entry.data).toEqual({ code: result.getError().code });
+      expect(entry.error).toBe(result.getError());
+    });
+
+    it('monto inicial inválido (400): no registra nada', async () => {
+      const { delegate, logger, useCase } = setup();
+      delegate.findFirst.mockResolvedValue(null);
+
+      const result = await useCase.execute(USER_ID, { initialAmount: -1 });
+
+      expect(result.getError().kind).toBe('VALIDATION');
+      expect(logger.entries).toEqual([]);
+    });
   });
 });

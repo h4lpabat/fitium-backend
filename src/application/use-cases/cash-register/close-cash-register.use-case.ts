@@ -6,6 +6,7 @@ import {
 } from 'src/application/errors/error.mapper';
 import { CashRegisterErrorCode } from 'src/application/errors/cash-register-error-codes';
 import { CashRegisterMapper } from 'src/application/mappers/cash-register.mapper';
+import { AppLogger } from 'src/application/shared/app-logger';
 import { UnitOfWork } from 'src/application/shared/unit-of-work';
 import { CloseCashRegisterInput } from './dtos/close-cash-register.input';
 import { CloseCashRegisterOutput } from './dtos/close-cash-register.output';
@@ -42,7 +43,10 @@ import { CloseCashRegisterOutput } from './dtos/close-cash-register.output';
  * abierta bloquearía la operación del gimnasio).
  */
 export class CloseCashRegisterUseCase {
-  constructor(private readonly unitOfWork: UnitOfWork) {}
+  constructor(
+    private readonly unitOfWork: UnitOfWork,
+    private readonly logger: AppLogger,
+  ) {}
 
   async execute(
     id: string,
