@@ -41,8 +41,9 @@ import { LogoutUseCase } from 'src/application/use-cases/auth/logout.use-case';
       useFactory: (
         userRepository: PrismaUserRepository,
         passwordHasher: BcryptPasswordHasher,
-      ) => new RegisterAdminUseCase(userRepository, passwordHasher),
-      inject: [PrismaUserRepository, BcryptPasswordHasher],
+        logger: AppLogger,
+      ) => new RegisterAdminUseCase(userRepository, passwordHasher, logger),
+      inject: [PrismaUserRepository, BcryptPasswordHasher, AppLogger],
     },
     {
       provide: LoginUseCase,
@@ -90,14 +91,15 @@ import { LogoutUseCase } from 'src/application/use-cases/auth/logout.use-case';
       useFactory: (
         userRepository: PrismaUserRepository,
         passwordHasher: BcryptPasswordHasher,
-      ) => new ChangePasswordUseCase(userRepository, passwordHasher),
-      inject: [PrismaUserRepository, BcryptPasswordHasher],
+        logger: AppLogger,
+      ) => new ChangePasswordUseCase(userRepository, passwordHasher, logger),
+      inject: [PrismaUserRepository, BcryptPasswordHasher, AppLogger],
     },
     {
       provide: ChangeUserStatusUseCase,
-      useFactory: (userRepository: PrismaUserRepository) =>
-        new ChangeUserStatusUseCase(userRepository),
-      inject: [PrismaUserRepository],
+      useFactory: (userRepository: PrismaUserRepository, logger: AppLogger) =>
+        new ChangeUserStatusUseCase(userRepository, logger),
+      inject: [PrismaUserRepository, AppLogger],
     },
   ],
   controllers: [UserController],

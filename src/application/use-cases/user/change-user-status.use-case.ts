@@ -3,6 +3,7 @@ import {
   AuthErrorCode,
   UserErrorCode,
 } from 'src/application/errors/error-codes';
+import { AppLogger } from 'src/application/shared/app-logger';
 import { User } from 'src/domain/entities/user.entity';
 import { UserRepository } from 'src/domain/repositories/user.repository';
 import { Result } from 'src/shared/result';
@@ -19,6 +20,13 @@ export interface ChangeUserStatusInput {
   /** Estado pedido de forma explícita: nunca se alterna. */
   isActive: boolean;
 }
+
+type UserStatus = 'active' | 'inactive';
+
+type StatusChangeRejection =
+  | 'self_deactivation'
+  | 'last_active_user'
+  | 'actor_inactive';
 
 /**
  * Activa o desactiva un usuario.
@@ -41,7 +49,10 @@ export interface ChangeUserStatusInput {
  *     null): el usuario debe volver a iniciar sesión.
  */
 export class ChangeUserStatusUseCase {
-  constructor(private readonly userRepository: UserRepository) {}
+  constructor(
+    private readonly userRepository: UserRepository,
+    private readonly logger: AppLogger,
+  ) {}
 
   async execute(
     input: ChangeUserStatusInput,
@@ -94,6 +105,7 @@ export class ChangeUserStatusUseCase {
       );
     }
 
+    this.logChanged(userId, 'inactive', 'active');
     return Result.ok(undefined);
   }
 
@@ -105,6 +117,7 @@ export class ChangeUserStatusUseCase {
     // Comparar con el id canónico leído de la BD (minúsculas), no con el `:id`
     // crudo: un UUID en mayúsculas apunta a la misma fila.
     if (userId === normalizeId(actorUserId)) {
+      this.logRejected(userId, 'self_deactivation');
       return Result.fail(this.selfDeactivation());
     }
 
@@ -122,8 +135,10 @@ export class ChangeUserStatusUseCase {
 
     switch (outcome.getValue()) {
       case 'DEACTIVATED':
+        this.logChanged(userId, 'active', 'inactive');
         return Result.ok(undefined);
       case 'SELF':
+        this.logRejected(userId, 'self_deactivation');
         return Result.fail(this.selfDeactivation());
       case 'ALREADY_INACTIVE':
         return Result.fail(
@@ -133,6 +148,7 @@ export class ChangeUserStatusUseCase {
           ),
         );
       case 'LAST_ACTIVE_USER':
+        this.logRejected(userId, 'last_active_user');
         return Result.fail(
           ApplicationError.conflict(
             'No se puede desactivar al último usuario activo',
@@ -140,6 +156,7 @@ export class ChangeUserStatusUseCase {
           ),
         );
       case 'ACTOR_INACTIVE':
+        this.logRejected(userId, 'actor_inactive');
         return Result.fail(
           ApplicationError.forbidden(
             'La cuenta está desactivada',
@@ -176,6 +193,30 @@ export class ChangeUserStatusUseCase {
     }
 
     return null;
+  }
+
+  /**
+   * `user.status.changed` (info), después de confirmar la escritura. El actor
+   * (userId) lo añade el logger desde el contexto de la petición.
+   */
+  private logChanged(
+    targetUserId: string,
+    from: UserStatus,
+    to: UserStatus,
+  ): void {
+    this.logger.info('user.status.changed', { targetUserId, from, to });
+  }
+
+  /**
+   * `user.status.change_rejected` (warn) solo para rechazos con valor de
+   * auditoría (reglas de protección del acceso). Los 404 y los "ya está en ese
+   * estado" no se registran: ya constan en el log de acceso.
+   */
+  private logRejected(
+    targetUserId: string,
+    reason: StatusChangeRejection,
+  ): void {
+    this.logger.warn('user.status.change_rejected', { targetUserId, reason });
   }
 
   private selfDeactivation(): ApplicationError {

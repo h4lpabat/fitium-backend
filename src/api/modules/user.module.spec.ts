@@ -3,7 +3,7 @@
 // dobles mínimos con la misma forma que usa UserModule. Este spec comprueba el
 // cableado de los casos de uso (AppLogger y clave de huellas), no JWT.
 jest.mock('@nestjs/config', () => {
-  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  // eslint-disable-next-line @typescript-eslint/no-var-requires
   const { Global, Module } = require('@nestjs/common');
   const values: Record<string, string> = {
     JWT_ACCESS_SECRET: 'secreto-de-acceso-del-spec',

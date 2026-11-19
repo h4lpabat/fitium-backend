@@ -5,6 +5,7 @@ import {
   fromRepositoryError,
 } from 'src/application/errors/error.mapper';
 import { AuthErrorCode } from 'src/application/errors/error-codes';
+import { AppLogger } from 'src/application/shared/app-logger';
 import { UserRepository } from 'src/domain/repositories/user.repository';
 import { PasswordHasher } from 'src/domain/services/password-hasher.service';
 import { Password } from 'src/domain/value-objects/password.vo';
@@ -30,6 +31,7 @@ export class ChangePasswordUseCase {
   constructor(
     private readonly _userRepository: UserRepository,
     private readonly _passwordHasher: PasswordHasher,
+    private readonly _logger: AppLogger,
   ) {}
 
   async execute(
@@ -79,6 +81,8 @@ export class ChangePasswordUseCase {
     }
 
     if (!matchPasswords) {
+      // Posible uso de un access token robado para fijar otra contraseña.
+      this.logRejected(user.id as string, 'bad_current_password');
       return Result.fail(
         ApplicationError.unauthorized(
           'La contraseña actual es incorrecta',
@@ -145,6 +149,7 @@ export class ChangePasswordUseCase {
     }
 
     if (!updateResult.getValue()) {
+      this.logRejected(user.id as string, 'concurrent_change');
       return Result.fail(
         ApplicationError.conflict(
           'La contraseña cambió durante la operación, inténtalo de nuevo',
@@ -153,6 +158,27 @@ export class ChangePasswordUseCase {
       );
     }
 
+    // `changedBy`: hoy solo existe el cambio por el propio usuario (el
+    // controlador exige `sub === :id`); el campo deja explícita la semántica
+    // por si se añade un restablecimiento por un administrador.
+    this._logger.info('user.password.changed', {
+      targetUserId: user.id,
+      changedBy: 'self',
+    });
     return Result.ok(undefined);
+  }
+
+  /**
+   * `user.password.change_rejected` (warn). Nunca contraseñas ni hashes. Las
+   * validaciones (nueva = actual, contraseña débil) no se registran.
+   */
+  private logRejected(
+    targetUserId: string,
+    reason: 'bad_current_password' | 'concurrent_change',
+  ): void {
+    this._logger.warn('user.password.change_rejected', {
+      targetUserId,
+      reason,
+    });
   }
 }
