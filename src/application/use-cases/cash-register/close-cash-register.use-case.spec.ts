@@ -291,7 +291,9 @@ describe('CloseCashRegisterUseCase', () => {
 
     it('cierre concurrente (UPDATE condicional 0 filas): rejected y sin closed', async () => {
       const { useCase, logger, cashRegisterRepository } = setup({ cashSum: 0 });
-      cashRegisterRepository.closeIfOpen.mockResolvedValueOnce(Result.ok(false));
+      cashRegisterRepository.closeIfOpen.mockResolvedValueOnce(
+        Result.ok(false),
+      );
 
       await useCase.execute(CASH_ID, CLOSER_ID, { countedAmount: 100_000 });
 

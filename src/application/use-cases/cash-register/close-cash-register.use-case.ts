@@ -41,6 +41,17 @@ import { CloseCashRegisterOutput } from './dtos/close-cash-register.output';
  * está CLOSED) y aplica el tope de 99.999.999 COP; una caja con más efectivo
  * esperado debe poder cerrarse igualmente (si no, el índice de caja única
  * abierta bloquearía la operación del gimnasio).
+ *
+ * Logs (siempre DESPUÉS de que la transacción confirme o falle):
+ * - `cash_register.closed`: arqueo completo. Nivel info si cuadra y warn si
+ *   `difference !== 0` (faltante o sobrante): mismo nombre de evento para que
+ *   "todos los cierres" sea una sola búsqueda, y el nivel marca los que hay que
+ *   revisar.
+ * - `cash_register.close.rejected` (warn): caja ya cerrada o cierre
+ *   concurrente que perdió (CASH_REGISTER_ALREADY_CLOSED).
+ * - `cash_register.close.failed` (error): fallos 5xx (BD caída, bug), con el
+ *   error original.
+ * 404/400 no se registran: los cubre el log de acceso.
  */
 export class CloseCashRegisterUseCase {
   constructor(
@@ -120,20 +131,61 @@ export class CloseCashRegisterUseCase {
     );
 
     if (transactionResult.isFailure()) {
-      const error = transactionResult.getError();
-
-      return Result.fail(
-        error instanceof ApplicationError
-          ? error
+      const thrown = transactionResult.getError();
+      const error =
+        thrown instanceof ApplicationError
+          ? thrown
           : ApplicationError.internal(
               'No se pudo cerrar la caja',
               CashRegisterErrorCode.CLOSE_FAILED,
-              error,
-            ),
-      );
+              thrown,
+            );
+
+      this.logFailure(id, error);
+
+      return Result.fail(error);
     }
 
-    return Result.ok(transactionResult.getValue());
+    const output = transactionResult.getValue();
+
+    this.logClosed(output);
+
+    return Result.ok(output);
+  }
+
+  private logClosed(output: CloseCashRegisterOutput): void {
+    const data = {
+      cashRegisterId: output.id,
+      initialAmount: output.initialAmount,
+      cashPaymentsTotal: output.cashPaymentsTotal,
+      expectedAmount: output.expectedAmount,
+      countedAmount: output.countedAmount,
+      difference: output.difference,
+    };
+
+    if (output.difference !== 0) {
+      this.logger.warn('cash_register.closed', data);
+    } else {
+      this.logger.info('cash_register.closed', data);
+    }
+  }
+
+  private logFailure(cashRegisterId: string, error: ApplicationError): void {
+    if (error.code === CashRegisterErrorCode.ALREADY_CLOSED) {
+      this.logger.warn('cash_register.close.rejected', {
+        cashRegisterId,
+        code: error.code,
+      });
+      return;
+    }
+
+    if (error.kind === 'INFRASTRUCTURE' || error.kind === 'INTERNAL') {
+      this.logger.error(
+        'cash_register.close.failed',
+        { cashRegisterId, code: error.code },
+        error,
+      );
+    }
   }
 }
 
