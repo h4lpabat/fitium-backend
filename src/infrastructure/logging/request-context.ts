@@ -9,6 +9,7 @@ import { randomUUID } from 'node:crypto';
 export interface RequestContextStore {
   requestId: string;
   userId?: string;
+  clientRequestId?: string;
 }
 
 const storage = new AsyncLocalStorage<RequestContextStore>();
@@ -48,4 +49,11 @@ export function resolveRequestId(
     return incoming;
   }
   return randomUUID();
+}
+
+/** Pendiente (rojo): mismo comportamiento que resolveRequestId. */
+export function createRequestContext(
+  incoming: string | string[] | undefined,
+): RequestContextStore {
+  return { requestId: resolveRequestId(incoming) };
 }

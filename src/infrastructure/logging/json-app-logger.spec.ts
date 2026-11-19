@@ -63,6 +63,18 @@ describe('JsonAppLogger', () => {
     });
   });
 
+  it('añade clientRequestId (el x-request-id del cliente) si existe', () => {
+    const { logger, parsed } = setup();
+    runWithRequestContext(
+      { requestId: 'req-1', clientRequestId: 'cli-9' },
+      () => logger.info('x'),
+    );
+    expect(parsed()[0]).toMatchObject({
+      requestId: 'req-1',
+      clientRequestId: 'cli-9',
+    });
+  });
+
   it('fuera de una petición no incluye requestId ni userId', () => {
     const { logger, parsed } = setup();
     logger.info('job.ran');

@@ -114,12 +114,16 @@ describe('LoggingModule (integración HTTP sin BD)', () => {
       expect(res.headers['x-request-id']).toMatch(UUID);
     });
 
-    it('reutiliza el entrante si es seguro', async () => {
+    it('no adopta el del cliente: devuelve el propio y guarda el del cliente como clientRequestId', async () => {
       const res = await request(app.getHttpServer())
         .get('/probe/ok')
         .set('x-request-id', 'proxy-abc.123');
 
-      expect(res.headers['x-request-id']).toBe('proxy-abc.123');
+      expect(res.headers['x-request-id']).toMatch(UUID);
+      expect(byEvent('probe.inside')[0]).toMatchObject({
+        requestId: res.headers['x-request-id'],
+        clientRequestId: 'proxy-abc.123',
+      });
     });
 
     it('lo reemplaza si no es seguro', async () => {
@@ -223,16 +227,13 @@ describe('LoggingModule (integración HTTP sin BD)', () => {
       );
       await waitForAccessLog(3);
 
-      expect(responses.map((r) => r.headers['x-request-id'])).toEqual([
-        'a1',
-        'b2',
-        'c3',
-      ]);
+      const ids = responses.map((r) => r.headers['x-request-id']);
+      expect(new Set(ids).size).toBe(3);
       for (const entry of byEvent('probe.inside')) {
-        expect(entry.userId).toBe(`user-${entry.requestId}`);
+        expect(entry.userId).toBe(`user-${entry.clientRequestId}`);
       }
       for (const entry of byEvent('http.request.completed')) {
-        expect(entry.userId).toBe(`user-${entry.requestId}`);
+        expect(entry.userId).toBe(`user-${entry.clientRequestId}`);
       }
     });
   });
