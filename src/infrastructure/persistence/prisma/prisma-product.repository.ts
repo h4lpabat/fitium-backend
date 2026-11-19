@@ -166,6 +166,52 @@ export class PrismaProductRepository implements ProductRepository {
     return this.toDomainResult(record, 'read');
   }
 
+  async findByIdForUpdate(
+    id: string,
+  ): Promise<Result<DomainProduct | null, RepositoryError>> {
+    // Validar antes de consultar: en PostgreSQL una sentencia fallida aborta
+    // la transacción entera, y un id mal formado daría 22P02.
+    const idResult = this.validateId(id, 'read');
+    if (idResult.isFailure()) {
+      return Result.fail(idResult.getError());
+    }
+
+    let rows: PrismaProduct[];
+
+    try {
+      // FOR NO KEY UPDATE (no FOR UPDATE): es el mismo modo que toma el
+      // UPDATE de stock (columna no clave), así que serializa con ventas,
+      // entradas y otros ajustes del producto, pero NO choca con el FOR KEY
+      // SHARE de las FK al insertar movimientos o detalles de venta de este
+      // producto en otras transacciones. En READ COMMITTED, si la fila estaba
+      // bloqueada, la lectura espera y devuelve la versión ya confirmada.
+      rows = await this._prismaService.$queryRaw<PrismaProduct[]>`
+        SELECT "id",
+               "category_id" AS "categoryId",
+               "name",
+               "price",
+               "stock",
+               "is_active" AS "isActive",
+               "created_at" AS "createdAt",
+               "updated_at" AS "updatedAt"
+        FROM "products"
+        WHERE "id" = ${idResult.getValue()}::uuid
+        FOR NO KEY UPDATE`;
+    } catch (error) {
+      return this.failure(error, 'Error bloqueando el producto', {
+        entity: PRODUCT_ENTITY,
+        field: 'id',
+        operation: 'read',
+      });
+    }
+
+    if (!Array.isArray(rows) || rows.length === 0) {
+      return Result.ok(null);
+    }
+
+    return this.toDomainResult(rows[0], 'read');
+  }
+
   async increaseStock(
     productId: string,
     quantity: number,
