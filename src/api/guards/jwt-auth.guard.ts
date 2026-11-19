@@ -9,6 +9,7 @@ import { Request } from 'express';
 import { ApplicationError } from 'src/application/errors/application.error';
 import { fromRepositoryError } from 'src/application/errors/error.mapper';
 import { AuthErrorCode } from 'src/application/errors/error-codes';
+import { AppLogger } from 'src/application/shared/app-logger';
 import {
   TOKEN_SERVICE,
   TokenPayload,
@@ -19,12 +20,18 @@ import { IS_PUBLIC_KEY } from '../decorators/public.decorator';
 
 type AuthenticatedRequest = Request & { user?: TokenPayload };
 
+type AccessRejectionReason =
+  | 'user_not_found'
+  | 'inactive_user'
+  | 'session_revoked';
+
 @Injectable()
 export class JwtAuthGuard implements CanActivate {
   constructor(
     @Inject(TOKEN_SERVICE) private readonly _tokenService: TokenService,
     private readonly _reflector: Reflector,
     private readonly _userRepository: PrismaUserRepository,
+    private readonly _logger: AppLogger,
   ) {}
 
   async canActivate(context: ExecutionContext): Promise<boolean> {
@@ -78,6 +85,7 @@ export class JwtAuthGuard implements CanActivate {
     const user = userResult.getValue();
 
     if (!user) {
+      this.logRejected(payload.sub, 'user_not_found');
       throw ApplicationError.unauthorized(
         'La sesión no es válida',
         AuthErrorCode.USER_NOT_FOUND,
@@ -85,6 +93,7 @@ export class JwtAuthGuard implements CanActivate {
     }
 
     if (!user.isActive) {
+      this.logRejected(payload.sub, 'inactive_user');
       throw ApplicationError.forbidden(
         'La cuenta está desactivada',
         AuthErrorCode.INACTIVE_ACCOUNT,
@@ -92,6 +101,7 @@ export class JwtAuthGuard implements CanActivate {
     }
 
     if (payload.tokenVersion !== user.tokenVersion) {
+      this.logRejected(payload.sub, 'session_revoked');
       throw ApplicationError.unauthorized(
         'La sesión fue revocada',
         AuthErrorCode.INVALID_TOKEN,
@@ -107,6 +117,18 @@ export class JwtAuthGuard implements CanActivate {
 
     request.user = payload; // habilita @CurrentUser()
     return true;
+  }
+
+  /**
+   * `auth.access.rejected` (warn) SOLO para rechazos con relevancia de
+   * seguridad de un access token con firma válida: sesión revocada, usuario
+   * desactivado o inexistente. No se registran tokens ausentes, mal formados o
+   * caducados ni la sesión de refresh caducada (ruido: el 401 ya consta en el
+   * log de acceso). El guard corre antes de fijar el userId en el contexto,
+   * por eso va en `data` (el `sub` del token, nunca el token).
+   */
+  private logRejected(userId: string, reason: AccessRejectionReason): void {
+    this._logger.warn('auth.access.rejected', { userId, reason });
   }
 
   private extractBearerToken(request: Request): string | null {
