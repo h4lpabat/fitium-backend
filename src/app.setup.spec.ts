@@ -64,9 +64,10 @@ describe('configureApp (arranque como main.ts)', () => {
       )
       .compile();
 
-    app = moduleRef.createNestApplication<NestExpressApplication>(
-      APP_CREATE_OPTIONS,
-    );
+    app =
+      moduleRef.createNestApplication<NestExpressApplication>(
+        APP_CREATE_OPTIONS,
+      );
     configureApp(app);
     await app.init();
   });

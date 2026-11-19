@@ -7,8 +7,14 @@ import { randomUUID } from 'node:crypto';
  * haya capturado antes (el log de acceso) también lo ve.
  */
 export interface RequestContextStore {
+  /** Id propio, siempre generado por el servidor (autoritativo). */
   requestId: string;
   userId?: string;
+  /**
+   * `x-request-id` que envió el cliente o el proxy, si es seguro. Solo sirve
+   * para correlacionar con sus trazas: cualquiera puede fijarlo, así que nunca
+   * sustituye al `requestId`.
+   */
   clientRequestId?: string;
 }
 
@@ -39,21 +45,16 @@ export const REQUEST_ID_HEADER = 'x-request-id';
 const SAFE_REQUEST_ID = /^[A-Za-z0-9._-]{1,64}$/;
 
 /**
- * Reutiliza el `x-request-id` entrante (p. ej. del proxy) solo si es seguro:
- * evita inyección en los logs y valores gigantes. Si no, genera un UUID v4.
+ * Contexto nuevo para una petición: `requestId` siempre propio (UUID v4). El
+ * `x-request-id` entrante se conserva aparte como `clientRequestId` solo si es
+ * seguro (evita inyección en los logs y valores gigantes).
  */
-export function resolveRequestId(
-  incoming: string | string[] | undefined,
-): string {
-  if (typeof incoming === 'string' && SAFE_REQUEST_ID.test(incoming)) {
-    return incoming;
-  }
-  return randomUUID();
-}
-
-/** Pendiente (rojo): mismo comportamiento que resolveRequestId. */
 export function createRequestContext(
   incoming: string | string[] | undefined,
 ): RequestContextStore {
-  return { requestId: resolveRequestId(incoming) };
+  const store: RequestContextStore = { requestId: randomUUID() };
+  if (typeof incoming === 'string' && SAFE_REQUEST_ID.test(incoming)) {
+    store.clientRequestId = incoming;
+  }
+  return store;
 }

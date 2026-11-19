@@ -193,6 +193,9 @@ export class JsonAppLogger extends AppLogger {
     if (context?.requestId) {
       header.requestId = context.requestId;
     }
+    if (context?.clientRequestId) {
+      header.clientRequestId = context.clientRequestId;
+    }
     if (context?.userId) {
       header.userId = context.userId;
     }

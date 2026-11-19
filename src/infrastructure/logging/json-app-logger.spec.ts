@@ -163,11 +163,7 @@ describe('JsonAppLogger', () => {
         new Error("Can't reach database server"),
         { name: 'PrismaClientInitializationError', errorCode: 'P1001' },
       );
-      logger.error(
-        'x',
-        undefined,
-        new Error('arriba', { cause: prismaLike }),
-      );
+      logger.error('x', undefined, new Error('arriba', { cause: prismaLike }));
       expect(parsed()[0].error.cause).toMatchObject({
         name: 'PrismaClientInitializationError',
         errorCode: 'P1001',
@@ -332,7 +328,8 @@ describe('JsonAppLogger', () => {
 
     const JWT =
       'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJ1LTEifQ.c2lnbmF0dXJl_-x';
-    const BCRYPT = '$2b$10$' + 'N9qo8uLOickgx2ZMRZoMyeIjZAgcfl7p92ldGxad68LJZdL17lhWy';
+    const BCRYPT =
+      '$2b$10$' + 'N9qo8uLOickgx2ZMRZoMyeIjZAgcfl7p92ldGxad68LJZdL17lhWy';
     const DSN_PASSWORD = 'SuperS3cr3t';
 
     it.each([
@@ -368,7 +365,9 @@ describe('JsonAppLogger', () => {
       logger.error(
         'x',
         undefined,
-        new Error(`fallo en postgresql://fitium:${DSN_PASSWORD}@db:5432/fitium`),
+        new Error(
+          `fallo en postgresql://fitium:${DSN_PASSWORD}@db:5432/fitium`,
+        ),
       );
       expect(parsed()[0].error.message).toContain('@db:5432/fitium');
       expect(parsed()[0].error.message).not.toContain('fitium:');
@@ -517,7 +516,8 @@ describe('JsonAppLogger', () => {
         const { logger, lines, parsed } = setup();
         const message = '"k": "v",\n'.repeat(700);
         let error = new Error(message);
-        for (let i = 0; i < 3; i++) error = new Error(message, { cause: error });
+        for (let i = 0; i < 3; i++)
+          error = new Error(message, { cause: error });
 
         logger.error('x', { statusCode: 500 }, error);
 
