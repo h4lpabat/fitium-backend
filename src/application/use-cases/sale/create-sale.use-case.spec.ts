@@ -680,7 +680,7 @@ describe('Logs de registro de venta', () => {
       cashRegisterId: CASH_ID,
       items: [{ productId: P1, quantity: 1 }],
       paymentMethod: 'BITCOIN',
-    });
+    } as never);
     expect(invalid.logger.entries).toEqual([]);
   });
 });
