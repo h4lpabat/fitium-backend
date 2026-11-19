@@ -1,7 +1,13 @@
 import { ApplicationError } from 'src/application/errors/application.error';
 import { AppLogger, LogLevel } from 'src/application/shared/app-logger';
+import { fromRepositoryError } from 'src/application/errors/error.mapper';
 import { RepositoryError } from 'src/domain/errors/repository.error';
-import { JsonAppLogger, parseLogLevel } from './json-app-logger';
+import { mapPrismaError } from 'src/infrastructure/persistence/prisma/prisma-error.mapper';
+import {
+  JsonAppLogger,
+  MAX_LINE_BYTES,
+  parseLogLevel,
+} from './json-app-logger';
 import { runWithRequestContext } from './request-context';
 
 const NOW = new Date('2026-11-18T15:04:05.678Z');
@@ -98,33 +104,105 @@ describe('JsonAppLogger', () => {
   });
 
   describe('errores', () => {
-    it('serializa name, message, code, stack y la causa (un nivel)', () => {
+    it('cadena real de producción: ApplicationError → RepositoryError (mapPrismaError) → error de conexión; la causa raíz llega al log', () => {
       const { logger, lines, parsed } = setup();
-      const repoError = RepositoryError.unavailable('ECONNREFUSED');
-      const appError = ApplicationError.infrastructure(
-        'BD no disponible',
-        'DEPENDENCY_UNAVAILABLE',
-        repoError,
+      // Lo que entrega el driver cuando la BD está caída.
+      const driverError = Object.assign(
+        new Error('connect ECONNREFUSED 10.0.0.5:5432'),
+        { code: 'ECONNREFUSED' },
       );
+      const repoError = mapPrismaError(driverError, 'No se pudo leer', {
+        entity: 'Sale',
+        operation: 'read',
+      });
+      const appError = fromRepositoryError(repoError);
 
-      logger.error('http.unhandled_error', { statusCode: 503 }, appError);
+      logger.error('http.server_error', { statusCode: 503 }, appError);
 
       expect(lines[0].level).toBe('error');
       const { error } = parsed()[0];
       expect(error).toMatchObject({
         name: 'ApplicationError',
-        message: 'BD no disponible',
-        code: 'DEPENDENCY_UNAVAILABLE',
+        code: 'UNAVAILABLE',
+        kind: 'INFRASTRUCTURE',
         cause: {
           name: 'RepositoryError',
-          message: 'ECONNREFUSED',
+          message: 'No se pudo conectar con la base de datos',
           code: 'UNAVAILABLE',
+          meta: { entity: 'Sale', operation: 'read' },
+          cause: {
+            name: 'Error',
+            message: 'connect ECONNREFUSED 10.0.0.5:5432',
+            code: 'ECONNREFUSED',
+          },
         },
       });
-      expect(error.stack).toContain('BD no disponible');
-      expect(error.cause.stack).toContain('ECONNREFUSED');
-      // Solo un nivel de causa.
-      expect(error.cause).not.toHaveProperty('cause');
+      // Stack completo solo en el error de arriba.
+      expect(error.stack).toContain('ApplicationError');
+      expect(error.stack.length).toBeGreaterThan(200);
+      for (const cause of [error.cause, error.cause.cause]) {
+        expect((cause.stack ?? '').length).toBeLessThanOrEqual(600);
+      }
+    });
+
+    it('incluye errorCode (Prisma) de las causas', () => {
+      const { logger, parsed } = setup();
+      const prismaLike = Object.assign(
+        new Error("Can't reach database server"),
+        { name: 'PrismaClientInitializationError', errorCode: 'P1001' },
+      );
+      logger.error(
+        'x',
+        undefined,
+        new Error('arriba', { cause: prismaLike }),
+      );
+      expect(parsed()[0].error.cause).toMatchObject({
+        name: 'PrismaClientInitializationError',
+        errorCode: 'P1001',
+      });
+    });
+
+    it('recorre como máximo 4 niveles de causa y tolera ciclos', () => {
+      const { logger, parsed } = setup();
+      let chain: Error = new Error('nivel-6');
+      for (let i = 5; i >= 0; i--) {
+        chain = new Error(`nivel-${i}`, { cause: chain });
+      }
+      const a = new Error('a');
+      const b = new Error('b', { cause: a });
+      (a as { cause?: unknown }).cause = b;
+
+      logger.error('deep', undefined, chain);
+      logger.error('cycle', undefined, a);
+
+      const [deep, cycle] = parsed();
+      const levels: string[] = [];
+      let node = deep.error;
+      while (node && typeof node === 'object') {
+        if (node.message) levels.push(node.message);
+        node = node.cause;
+      }
+      expect(levels).toEqual([
+        'nivel-0',
+        'nivel-1',
+        'nivel-2',
+        'nivel-3',
+        'nivel-4',
+      ]);
+      expect(cycle.error.message).toBe('a');
+      expect(cycle.error.cause.message).toBe('b');
+      expect(JSON.stringify(cycle.error)).toContain('[Circular]');
+    });
+
+    it('meta de las causas pasa por la misma redacción', () => {
+      const { logger, lines } = setup();
+      const repo = new RepositoryError('falló', 'UNKNOWN', {
+        meta: { entity: 'User', field: 'x' },
+      });
+      (repo.meta as Record<string, unknown>).password = 'hunter2';
+      logger.error('x', undefined, new Error('top', { cause: repo }));
+      expect(lines[0].line).not.toContain('hunter2');
+      expect(lines[0].line).toContain('"entity":"User"');
     });
 
     it('acepta valores lanzados que no son Error', () => {
@@ -187,6 +265,102 @@ describe('JsonAppLogger', () => {
       logger.info('x', { headers: { authorization: { scheme: 'Bearer' } } });
       expect(parsed()[0].data.headers.authorization).toBe('[REDACTED]');
     });
+
+    it.each([
+      'pwd',
+      'pass',
+      'userPass',
+      'pass_word',
+      'jwt',
+      'idJwt',
+      'apiKey',
+      'api_key',
+      'API-KEY',
+      'refresh',
+      'refreshValue',
+      'bearer',
+      'credential',
+      'credentials',
+      'otp',
+      'otpCode',
+      'privateKey',
+      'private_key',
+      'connectionString',
+      'connection_string',
+      'secret',
+      'cookie',
+      'authorization',
+      'email',
+      'customerEmail',
+      'phone',
+      'phoneNumber',
+      'tokenVersion',
+    ])('redacta la clave sensible %s', (key) => {
+      const { logger, lines, parsed } = setup();
+      logger.info('x', { [key]: 'VALOR-SENSIBLE' });
+      expect(parsed()[0].data[key]).toBe('[REDACTED]');
+      expect(lines[0].line).not.toContain('VALOR-SENSIBLE');
+    });
+
+    it.each([
+      'passengerCount',
+      'bypassReason',
+      'compass',
+      'hotpath',
+      'footprint',
+      'sessionVersion',
+      'cashPaymentsTotal',
+      'loginFingerprint',
+      'replacedActiveSession',
+    ])('no redacta la clave inocua %s', (key) => {
+      const { logger, parsed } = setup();
+      logger.info('x', { [key]: 'visible' });
+      expect(parsed()[0].data[key]).toBe('visible');
+    });
+
+    const JWT =
+      'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJ1LTEifQ.c2lnbmF0dXJl_-x';
+    const BCRYPT = '$2b$10$' + 'N9qo8uLOickgx2ZMRZoMyeIjZAgcfl7p92ldGxad68LJZdL17lhWy';
+    const DSN_PASSWORD = 'SuperS3cr3t';
+
+    it.each([
+      ['Bearer', 'Authorization: Bearer abc.DEF-123_xyz', 'abc.DEF-123_xyz'],
+      ['JWT', `token inválido ${JWT} rechazado`, JWT],
+      ['bcrypt', `hash ${BCRYPT} no coincide`, BCRYPT.slice(7)],
+      [
+        'credenciales de postgres',
+        `no se pudo conectar a postgresql://fitium:${DSN_PASSWORD}@db:5432/fitium`,
+        DSN_PASSWORD,
+      ],
+      [
+        'credenciales de postgres (esquema corto)',
+        `postgres://admin:${DSN_PASSWORD}@10.0.0.5/db`,
+        DSN_PASSWORD,
+      ],
+    ])(
+      'borra secretos (%s) de los mensajes y stacks de errores y causas',
+      (_label, message, secret) => {
+        const { logger, lines, parsed } = setup();
+        const cause = new Error(message);
+        logger.error('x', undefined, new Error(message, { cause }));
+
+        expect(lines[0].line).not.toContain(secret);
+        expect(lines[0].line).toContain('[REDACTED]');
+        expect(parsed()[0].error.message).toContain('[REDACTED]');
+        expect(parsed()[0].error.cause.message).toContain('[REDACTED]');
+      },
+    );
+
+    it('borra la contraseña de una URL de conexión pero deja el host', () => {
+      const { logger, parsed } = setup();
+      logger.error(
+        'x',
+        undefined,
+        new Error(`fallo en postgresql://fitium:${DSN_PASSWORD}@db:5432/fitium`),
+      );
+      expect(parsed()[0].error.message).toContain('@db:5432/fitium');
+      expect(parsed()[0].error.message).not.toContain('fitium:');
+    });
   });
 
   describe('robustez', () => {
@@ -241,6 +415,134 @@ describe('JsonAppLogger', () => {
       expect(lines[0].line.length).toBeLessThanOrEqual(16 * 1024);
       expect(parsed()[0].data).toMatchObject({ truncated: true });
       expect(parsed()[0].event).toBe('x');
+    });
+
+    it('el máximo de línea se mide en bytes UTF-8 y queda por debajo de 16 KiB', () => {
+      expect(MAX_LINE_BYTES).toBeLessThan(16 * 1024);
+      const { logger, lines, parsed } = setup();
+      const data: Record<string, string> = {};
+      // ~15K caracteres pero ~45K bytes (€ ocupa 3 bytes).
+      for (let i = 0; i < 8; i++) data[`k${i}`] = '€'.repeat(1900);
+
+      logger.info('x', data);
+
+      expect(Buffer.byteLength(lines[0].line, 'utf8')).toBeLessThanOrEqual(
+        MAX_LINE_BYTES,
+      );
+      expect(parsed()[0].data).toMatchObject({ truncated: true });
+    });
+
+    describe('error demasiado grande: se degrada por pasos, no se pierde todo', () => {
+      // Típico de PrismaClientValidationError: volcado de argumentos con
+      // comillas y saltos de línea (cada uno ocupa 2 caracteres al escapar).
+      const prismaDump = (marker: string) =>
+        'Invalid `prisma.sale.update()` invocation:\n\n{\n' +
+        `  "data": { "nota": "${marker} ñandú €" },\n`.repeat(180) +
+        '}';
+
+      function bigError(): Error {
+        const validation = Object.assign(new Error(prismaDump('raíz')), {
+          name: 'PrismaClientValidationError',
+        });
+        const repo = new RepositoryError(prismaDump('repo'), 'VALIDATION', {
+          cause: validation,
+        });
+        return ApplicationError.internal(
+          'No se pudo registrar la venta',
+          'SALE_CREATE_FAILED',
+          repo,
+        );
+      }
+
+      it('~6KB por nivel: la línea cabe y conserva name, message y code del error', () => {
+        const { logger, lines, parsed } = setup();
+        expect(prismaDump('x').length).toBeGreaterThan(6000);
+
+        logger.error(
+          'http.server_error',
+          { method: 'POST', path: '/sales', statusCode: 500 },
+          bigError(),
+        );
+
+        expect(Buffer.byteLength(lines[0].line, 'utf8')).toBeLessThanOrEqual(
+          MAX_LINE_BYTES,
+        );
+        const entry = parsed()[0];
+        expect(entry.event).toBe('http.server_error');
+        expect(entry).not.toHaveProperty('truncated');
+        expect(entry.error).toMatchObject({
+          name: 'ApplicationError',
+          message: 'No se pudo registrar la venta',
+          code: 'SALE_CREATE_FAILED',
+        });
+        // Se conserva al menos el primer nivel de causa (resumido).
+        expect(entry.error.cause).toMatchObject({
+          name: 'RepositoryError',
+          code: 'VALIDATION',
+        });
+      });
+
+      it('mensaje enorme con comillas y saltos en el error y su causa (antes: solo cabecera)', () => {
+        const { logger, lines, parsed } = setup();
+        const message = '"k": "v",\n'.repeat(700);
+        const error = Object.assign(
+          new Error(message, { cause: new Error(message) }),
+          { code: 'P2009' },
+        );
+
+        logger.error('x', { statusCode: 500 }, error);
+
+        expect(Buffer.byteLength(lines[0].line, 'utf8')).toBeLessThanOrEqual(
+          MAX_LINE_BYTES,
+        );
+        const entry = parsed()[0];
+        expect(entry).not.toHaveProperty('truncated');
+        expect(entry.error).toMatchObject({ name: 'Error', code: 'P2009' });
+        expect(entry.error.message.length).toBeGreaterThan(0);
+      });
+
+      it('orden: data → stacks de las causas → stack principal recortado, conservando la cadena', () => {
+        const { logger, lines, parsed } = setup();
+        const message = '"k": "v",\n'.repeat(700);
+        let error = new Error(message);
+        for (let i = 0; i < 3; i++) error = new Error(message, { cause: error });
+
+        logger.error('x', { statusCode: 500 }, error);
+
+        expect(Buffer.byteLength(lines[0].line, 'utf8')).toBeLessThanOrEqual(
+          MAX_LINE_BYTES,
+        );
+        const entry = parsed()[0];
+        expect(entry.data).toMatchObject({ truncated: true });
+        expect(entry.error.cause).not.toHaveProperty('stack');
+        expect(entry.error.cause.cause).not.toHaveProperty('stack');
+        expect(entry.error.stack.length).toBeLessThanOrEqual(1100);
+        expect(entry.error.cause.cause.cause.message.length).toBeGreaterThan(0);
+      });
+
+      it('último paso antes de solo cabecera: error queda en {name, message, code}', () => {
+        const { logger, lines, parsed } = setup();
+        const message = '\u0001'.repeat(1990);
+        let error: Error = Object.assign(new Error(message), { code: 'E1' });
+        for (let i = 0; i < 4; i++) {
+          error = Object.assign(new Error(message, { cause: error }), {
+            code: 'E1',
+          });
+        }
+
+        logger.error('x', undefined, error);
+
+        expect(Buffer.byteLength(lines[0].line, 'utf8')).toBeLessThanOrEqual(
+          MAX_LINE_BYTES,
+        );
+        const entry = parsed()[0];
+        expect(entry).not.toHaveProperty('truncated');
+        expect(Object.keys(entry.error).sort()).toEqual([
+          'code',
+          'message',
+          'name',
+        ]);
+      });
     });
 
     it('fechas como ISO y bigint como string', () => {

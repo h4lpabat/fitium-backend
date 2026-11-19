@@ -39,6 +39,8 @@ const MAX_STACK = 4_000;
 const MAX_EVENT = 200;
 /** Máximo de caracteres de una línea completa. */
 export const MAX_LINE_LENGTH = 16 * 1024;
+/** Pendiente (rojo): hoy se mide en caracteres con el mismo máximo. */
+export const MAX_LINE_BYTES = MAX_LINE_LENGTH;
 
 /**
  * Implementación de `AppLogger`: una línea JSON por entrada (formato apto para
