@@ -64,6 +64,7 @@ function setup(
     tokens,
     { getAllAndOverride: () => false } as unknown as Reflector,
     repo as unknown as PrismaUserRepository,
+    new FakeAppLogger(),
   );
   const deactivate = (targetUserId = USER_ID, actorUserId = ADMIN_ID) =>
     useCase.execute({ targetUserId, actorUserId, isActive: false });
