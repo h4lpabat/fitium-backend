@@ -31,6 +31,18 @@ import { applyStockDelta } from './apply-stock-delta';
  * Todo ocurre en una transacción: primero la operación atómica de stock
  * (que falla con CONFLICT si el stock quedaría negativo) y luego el registro
  * del movimiento. Cualquier fallo lanza y provoca rollback.
+ *
+ * Logs (después de confirmar o fallar la transacción):
+ * - `inventory.adjustment.registered` (info, también para deltas negativos):
+ *   `delta` con signo, `observedStock` (stock leído en la transacción, sin
+ *   bloqueo de fila) y `targetStock` (valor numérico pedido; no hay texto
+ *   libre). Un ajuste es una corrección deliberada tras un conteo y ya queda
+ *   como movimiento en la BD; warn se reserva para lo que requiere revisión,
+ *   y las mermas se filtran con `delta < 0`.
+ * - `inventory.adjustment.rejected` (warn): INSUFFICIENT_STOCK, es decir, el
+ *   stock bajó (p. ej. una venta) entre la lectura y el UPDATE condicional.
+ * - `inventory.adjustment.failed` (error) en fallos 5xx, con el error original.
+ * 400/404 no se registran (los cubre el log de acceso).
  */
 export class CreateAdjustmentInventoryMovementUseCase {
   constructor(
@@ -116,24 +128,59 @@ export class CreateAdjustmentInventoryMovementUseCase {
           throw fromRepositoryError(saved.getError());
         }
 
-        return InventoryMovementMapper.toResponseDTO(saved.getValue());
+        return {
+          output: InventoryMovementMapper.toResponseDTO(saved.getValue()),
+          observedStock: product.stock,
+        };
       },
     );
 
     if (transactionResult.isFailure()) {
-      const error = transactionResult.getError();
-
-      return Result.fail(
-        error instanceof ApplicationError
-          ? error
+      const thrown = transactionResult.getError();
+      const error =
+        thrown instanceof ApplicationError
+          ? thrown
           : ApplicationError.internal(
               'No se pudo registrar el movimiento de inventario',
               InventoryErrorCode.MOVEMENT_CREATE_FAILED,
-              error,
-            ),
-      );
+              thrown,
+            );
+
+      this.logFailure(input, error);
+
+      return Result.fail(error);
     }
 
-    return Result.ok(transactionResult.getValue());
+    const { output, observedStock } = transactionResult.getValue();
+
+    this.logger.info('inventory.adjustment.registered', {
+      movementId: output.id,
+      productId: output.productId,
+      delta: output.quantity,
+      observedStock,
+      targetStock: input.targetStock,
+    });
+
+    return Result.ok(output);
+  }
+
+  private logFailure(
+    input: CreateAdjustmentInventoryMovementInput,
+    error: ApplicationError,
+  ): void {
+    const data = {
+      productId: input.productId,
+      targetStock: input.targetStock,
+      code: error.code,
+    };
+
+    if (error.code === InventoryErrorCode.INSUFFICIENT_STOCK) {
+      this.logger.warn('inventory.adjustment.rejected', data);
+      return;
+    }
+
+    if (error.kind === 'INFRASTRUCTURE' || error.kind === 'INTERNAL') {
+      this.logger.error('inventory.adjustment.failed', data, error);
+    }
   }
 }
