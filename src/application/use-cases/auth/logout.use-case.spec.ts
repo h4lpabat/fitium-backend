@@ -1,4 +1,7 @@
 import { createHash } from 'node:crypto';
+import { FakeAppLogger } from 'src/application/shared/testing/fake-app-logger';
+import { RepositoryError } from 'src/domain/errors/repository.error';
+import { Result } from 'src/shared/result';
 import { LogoutUseCase } from './logout.use-case';
 import {
   InMemoryUserRepository,
@@ -18,7 +21,7 @@ describe('LogoutUseCase', () => {
     const repo = new InMemoryUserRepository(liveSession(1));
     const spy = jest.spyOn(repo, 'revokeAllSessions');
 
-    const result = await new LogoutUseCase(repo).execute(USER_ID, 1);
+    const result = await new LogoutUseCase(repo, new FakeAppLogger()).execute(USER_ID, 1);
 
     expect(result.isSuccess()).toBe(true);
     expect(repo.row!.tokenVersion).toBe(2);
@@ -33,7 +36,7 @@ describe('LogoutUseCase', () => {
     const repo = new InMemoryUserRepository(liveSession(2));
     const before = { ...repo.row! };
 
-    const result = await new LogoutUseCase(repo).execute(USER_ID, 1);
+    const result = await new LogoutUseCase(repo, new FakeAppLogger()).execute(USER_ID, 1);
 
     expect(result.isSuccess()).toBe(true);
     expect(repo.row).toEqual(before);
@@ -56,7 +59,7 @@ describe('LogoutUseCase', () => {
         return realRevoke(id, expected);
       });
 
-    const result = await new LogoutUseCase(repo).execute(USER_ID, 1);
+    const result = await new LogoutUseCase(repo, new FakeAppLogger()).execute(USER_ID, 1);
 
     expect(result.isSuccess()).toBe(true);
     expect(repo.row!.tokenVersion).toBe(2);
@@ -65,12 +68,76 @@ describe('LogoutUseCase', () => {
 
   it('logout repetido con la misma versión: el segundo es idempotente', async () => {
     const repo = new InMemoryUserRepository(liveSession(1));
-    const useCase = new LogoutUseCase(repo);
+    const useCase = new LogoutUseCase(repo, new FakeAppLogger());
 
     await useCase.execute(USER_ID, 1);
     const second = await useCase.execute(USER_ID, 1);
 
     expect(second.isSuccess()).toBe(true);
     expect(repo.row!.tokenVersion).toBe(2);
+  });
+
+  describe('auditoría (logs)', () => {
+    it('logout que cierra la sesión vigente → info auth.logout.succeeded con sessionClosed = true', async () => {
+      const repo = new InMemoryUserRepository(liveSession(1));
+      const logger = new FakeAppLogger();
+
+      await new LogoutUseCase(repo, logger).execute(USER_ID, 1);
+
+      expect(logger.events()).toEqual(['auth.logout.succeeded']);
+      const entry = logger.find('auth.logout.succeeded')!;
+      expect(entry.level).toBe('info');
+      expect(entry.data).toEqual({ sessionClosed: true });
+    });
+
+    it('logout idempotente (sesión ya reemplazada o revocada) → sessionClosed = false', async () => {
+      const repo = new InMemoryUserRepository(liveSession(2));
+      const logger = new FakeAppLogger();
+
+      await new LogoutUseCase(repo, logger).execute(USER_ID, 1);
+
+      expect(logger.events()).toEqual(['auth.logout.succeeded']);
+      expect(logger.find('auth.logout.succeeded')!.data).toEqual({
+        sessionClosed: false,
+      });
+    });
+
+    it('carrera perdida contra un login (CAS sin filas) → sessionClosed = false', async () => {
+      const repo = new InMemoryUserRepository(liveSession(1));
+      const logger = new FakeAppLogger();
+      const realRevoke = repo.revokeAllSessions.bind(repo);
+      repo.revokeAllSessions = async (id, expected) => {
+        await repo.startSession(
+          USER_ID,
+          1,
+          'f'.repeat(64),
+          new Date(Date.now() + 60_000),
+        );
+        return realRevoke(id, expected);
+      };
+
+      await new LogoutUseCase(repo, logger).execute(USER_ID, 1);
+
+      expect(logger.find('auth.logout.succeeded')!.data).toEqual({
+        sessionClosed: false,
+      });
+    });
+
+    it('fallo de BD o usuario inexistente → sin auth.logout.succeeded', async () => {
+      const repo = new InMemoryUserRepository(liveSession(1));
+      const logger = new FakeAppLogger();
+      repo.revokeAllSessions = async () =>
+        Result.fail(RepositoryError.unavailable('BD caída'));
+
+      const failed = await new LogoutUseCase(repo, logger).execute(USER_ID, 1);
+      const missing = await new LogoutUseCase(
+        new InMemoryUserRepository(null),
+        logger,
+      ).execute(USER_ID, 1);
+
+      expect(failed.isFailure()).toBe(true);
+      expect(missing.isFailure()).toBe(true);
+      expect(logger.entries).toEqual([]);
+    });
   });
 });

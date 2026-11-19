@@ -1,3 +1,4 @@
+import { FakeAppLogger } from 'src/application/shared/testing/fake-app-logger';
 import { ExecutionContext } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
 import { JwtAuthGuard } from 'src/api/guards/jwt-auth.guard';
@@ -51,8 +52,14 @@ function setup(
   const tokens = new FakeTokenService();
   const repo = new InMemoryUserRepository(target, admin ? [admin] : []);
   const useCase = new ChangeUserStatusUseCase(repo);
-  const login = new LoginUseCase(repo, new AcceptingHasher(), tokens);
-  const refresh = new RefreshTokenUseCase(repo, tokens);
+  const login = new LoginUseCase(
+    repo,
+    new AcceptingHasher(),
+    tokens,
+    new FakeAppLogger(),
+    'clave-huella-spec',
+  );
+  const refresh = new RefreshTokenUseCase(repo, tokens, new FakeAppLogger());
   const guard = new JwtAuthGuard(
     tokens,
     { getAllAndOverride: () => false } as unknown as Reflector,
@@ -326,7 +333,13 @@ describe('ChangeUserStatusUseCase', () => {
       const { repo, tokens, guard, refresh, activate } = setup(
         makeRow({ tokenVersion: 4 }),
       );
-      const login = new LoginUseCase(repo, new AcceptingHasher(), tokens);
+      const login = new LoginUseCase(
+        repo,
+        new AcceptingHasher(),
+        tokens,
+        new FakeAppLogger(),
+        'clave-huella-spec',
+      );
       const session = (await login.execute(credentials)).getValue();
       // Estado heredado: isActive=false pero versión y hash sin tocar.
       repo.row!.isActive = false;

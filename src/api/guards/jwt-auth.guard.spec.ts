@@ -1,3 +1,4 @@
+import { FakeAppLogger } from 'src/application/shared/testing/fake-app-logger';
 import { ExecutionContext } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
 import { ApplicationError } from 'src/application/errors/application.error';
@@ -35,7 +36,13 @@ describe('JwtAuthGuard (una sola sesión activa)', () => {
   it('tras un segundo login, el access token del dispositivo anterior se rechaza', async () => {
     const tokens = new FakeTokenService();
     const repo = new InMemoryUserRepository(makeRow({ tokenVersion: 2 }));
-    const login = new LoginUseCase(repo, new AcceptingHasher(), tokens);
+    const login = new LoginUseCase(
+      repo,
+      new AcceptingHasher(),
+      tokens,
+      new FakeAppLogger(),
+      'clave-huella-spec',
+    );
     const reflector = {
       getAllAndOverride: () => false,
     } as unknown as Reflector;
