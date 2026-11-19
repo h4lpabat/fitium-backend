@@ -6,6 +6,7 @@ import {
 } from 'src/application/errors/error.mapper';
 import { PaymentErrorCode } from 'src/application/errors/payment-error-codes';
 import { PaymentMapper } from 'src/application/mappers/payment.mapper';
+import { AppLogger } from 'src/application/shared/app-logger';
 import { UnitOfWork } from 'src/application/shared/unit-of-work';
 import { Payment } from 'src/domain/entities/payment.entity';
 import { PaymentTypeEnum } from 'src/domain/entities/sale.entity';
@@ -33,7 +34,10 @@ import { RegisterInstallmentPaymentOutput } from './dtos/register-installment-pa
  * rollback completo (el UnitOfWork solo revierte si el callback lanza).
  */
 export class RegisterInstallmentPaymentUseCase {
-  constructor(private readonly unitOfWork: UnitOfWork) {}
+  constructor(
+    private readonly unitOfWork: UnitOfWork,
+    private readonly logger: AppLogger,
+  ) {}
 
   async execute(
     userId: string,
@@ -198,19 +202,42 @@ export class RegisterInstallmentPaymentUseCase {
     );
 
     if (transactionResult.isFailure()) {
-      const error = transactionResult.getError();
-
-      return Result.fail(
-        error instanceof ApplicationError
-          ? error
+      const raw = transactionResult.getError();
+      const error =
+        raw instanceof ApplicationError
+          ? raw
           : ApplicationError.internal(
               'No se pudo registrar el abono',
               PaymentErrorCode.CREATE_FAILED,
-              error,
-            ),
-      );
+              raw,
+            );
+
+      // Solo fallos de infraestructura: los rechazos de negocio (sin caja,
+      // venta pagada/anulada, monto excedido) ya salen en el access log.
+      if (error.kind === 'INFRASTRUCTURE' || error.kind === 'INTERNAL') {
+        this.logger.error(
+          'payment.installment.failed',
+          { saleId: input.saleId, code: error.code },
+          error,
+        );
+      }
+
+      return Result.fail(error);
     }
 
-    return Result.ok(transactionResult.getValue());
+    // Después del commit: un rollback nunca registra "abono registrado".
+    const output = transactionResult.getValue();
+    this.logger.info('payment.installment.registered', {
+      paymentId: output.payment.id,
+      saleId: output.sale.id,
+      // Caja ABIERTA donde entra el dinero (puede no ser la de la venta).
+      cashRegisterId: output.payment.cashRegisterId,
+      amount: output.payment.amount,
+      method: output.payment.method,
+      pendingBalance: output.sale.pendingBalance,
+      saleStatus: output.sale.status,
+    });
+
+    return Result.ok(output);
   }
 }

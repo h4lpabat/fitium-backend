@@ -7,6 +7,7 @@ import {
 import { SaleErrorCode } from 'src/application/errors/sale-error-codes';
 import { MembershipMapper } from 'src/application/mappers/membership.mapper';
 import { SaleMapper } from 'src/application/mappers/sale.mapper';
+import { AppLogger, LogData } from 'src/application/shared/app-logger';
 import {
   UnitOfWork,
   UnitOfWorkRepositories,
@@ -101,6 +102,7 @@ interface NormalizedItems {
  */
 export async function registerSale(
   unitOfWork: UnitOfWork,
+  logger: AppLogger,
   command: RegisterSaleCommand,
 ): Promise<Result<CreateSaleOutput, ApplicationError>> {
   let items: NormalizedItems;
@@ -335,20 +337,72 @@ export async function registerSale(
   });
 
   if (transactionResult.isFailure()) {
-    const error = transactionResult.getError();
-
-    return Result.fail(
-      error instanceof ApplicationError
-        ? error
+    const raw = transactionResult.getError();
+    const error =
+      raw instanceof ApplicationError
+        ? raw
         : ApplicationError.internal(
             'No se pudo registrar la venta',
             SaleErrorCode.CREATE_FAILED,
-            error,
-          ),
-    );
+            raw,
+          );
+
+    // Solo fallos de infraestructura: los rechazos de negocio (caja
+    // cerrada, stock, producto/plan inactivo...) ya salen en el access log.
+    if (error.kind === 'INFRASTRUCTURE' || error.kind === 'INTERNAL') {
+      logger.error(
+        'sale.register.failed',
+        {
+          paymentType: command.paymentType,
+          cashRegisterId: command.cashRegisterId,
+          customerId: command.customerId,
+          itemCount: command.items.length,
+          code: error.code,
+        },
+        error,
+      );
+    }
+
+    return Result.fail(error);
   }
 
-  return Result.ok(transactionResult.getValue());
+  // Después del commit: un rollback nunca registra "venta registrada".
+  const sale = transactionResult.getValue();
+  logger.info('sale.registered', saleRegisteredLogData(sale));
+
+  return Result.ok(sale);
+}
+
+/** Datos de `sale.registered`: ids, importes y conteos (sin datos personales). */
+function saleRegisteredLogData(sale: CreateSaleOutput): LogData {
+  const productLineCount = sale.items.filter(
+    (item) => item.productId !== null,
+  ).length;
+
+  return {
+    saleId: sale.id,
+    paymentType: sale.paymentType,
+    status: sale.status,
+    total: sale.total,
+    paidAmount: sale.payments.reduce((sum, payment) => sum + payment.amount, 0),
+    pendingBalance: sale.pendingBalance,
+    // Contado: un pago; a plazos: el abono inicial o ninguno.
+    paymentMethod: sale.payments[0]?.method ?? null,
+    cashRegisterId: sale.cashRegisterId,
+    customerId: sale.customerId,
+    itemCount: sale.items.length,
+    productLineCount,
+    membershipPlanLineCount: sale.items.length - productLineCount,
+    memberships: sale.memberships.map((membership) => ({
+      membershipId: membership.id,
+      planId: membership.planId,
+      startDate: membership.startDate,
+      endDate: membership.endDate,
+      // Una membresía recién creada que no cubre hoy empieza en el futuro:
+      // es una renovación encadenada a la vigente del cliente.
+      chainedRenewal: !membership.isCurrent,
+    })),
+  };
 }
 
 /**
