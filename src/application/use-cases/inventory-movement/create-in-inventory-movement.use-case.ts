@@ -15,6 +15,7 @@ import { InventoryMovementMapper } from 'src/application/mappers/inventory-movem
 import { AppLogger } from 'src/application/shared/app-logger';
 import { UnitOfWork } from 'src/application/shared/unit-of-work';
 import { applyStockDelta } from './apply-stock-delta';
+import { logSafely } from 'src/application/shared/log-safely';
 
 /**
  * Entrada de inventario (compra, reposición). Suma `quantity` al stock con
@@ -122,11 +123,11 @@ export class CreateInInventoryMovementUseCase {
             );
 
       if (error.kind === 'INFRASTRUCTURE' || error.kind === 'INTERNAL') {
-        this.logger.warn('inventory.stock_in.failed', {
+        logSafely(this.logger, 'warn', 'inventory.stock_in.failed', () => ({
           productId: input.productId,
           quantity: input.quantity,
           code: error.code,
-        });
+        }));
       }
 
       return Result.fail(error);
@@ -134,13 +135,13 @@ export class CreateInInventoryMovementUseCase {
 
     const { output, observedStock } = transactionResult.getValue();
 
-    this.logger.info('inventory.stock_in.registered', {
+    logSafely(this.logger, 'info', 'inventory.stock_in.registered', () => ({
       movementId: output.id,
       productId: output.productId,
       quantity: output.quantity,
       observedStock,
       expectedStockAfter: observedStock + output.quantity,
-    });
+    }));
 
     return Result.ok(output);
   }

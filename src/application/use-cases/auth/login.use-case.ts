@@ -14,6 +14,7 @@ import {
 } from 'src/application/errors/error.mapper';
 import { AppLogger } from 'src/application/shared/app-logger';
 import { loginFingerprint } from './login-fingerprint';
+import { logSafely } from 'src/application/shared/log-safely';
 
 /**
  * Motivo interno de un login fallido (`auth.login.failed`). La respuesta HTTP
@@ -192,12 +193,12 @@ export class LoginUseCase {
     }
 
     // Después de confirmar la sesión en BD: un CAS perdido no llega aquí.
-    this._logger.info('auth.login.succeeded', {
+    logSafely(this._logger, 'info', 'auth.login.succeeded', () => ({
       userId: user.id,
       // La sesión anterior seguía viva y este login la cerró (otro dispositivo
       // queda fuera). Útil para explicar "me sacaron de la sesión".
       replacedActiveSession: user.hasValidRefreshToken(),
-    });
+    }));
 
     return Result.ok(
       UserMapper.toLoginResponseDTO(sessionUser, accessToken, refreshToken),
@@ -215,11 +216,11 @@ export class LoginUseCase {
     reason: LoginFailureReason,
     userId?: string,
   ): void {
-    this._logger.warn('auth.login.failed', {
+    logSafely(this._logger, 'warn', 'auth.login.failed', () => ({
       reason,
       loginFingerprint: loginFingerprint(email, this._fingerprintKey),
       ...(userId !== undefined ? { userId } : {}),
-    });
+    }));
   }
 
   private async getDummyHash(): Promise<string> {

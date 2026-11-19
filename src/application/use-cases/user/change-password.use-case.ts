@@ -9,6 +9,7 @@ import { AppLogger } from 'src/application/shared/app-logger';
 import { UserRepository } from 'src/domain/repositories/user.repository';
 import { PasswordHasher } from 'src/domain/services/password-hasher.service';
 import { Password } from 'src/domain/value-objects/password.vo';
+import { logSafely } from 'src/application/shared/log-safely';
 
 export interface ChangePasswordInput {
   currentPassword: string;
@@ -161,10 +162,10 @@ export class ChangePasswordUseCase {
     // `changedBy`: hoy solo existe el cambio por el propio usuario (el
     // controlador exige `sub === :id`); el campo deja explícita la semántica
     // por si se añade un restablecimiento por un administrador.
-    this._logger.info('user.password.changed', {
+    logSafely(this._logger, 'info', 'user.password.changed', () => ({
       targetUserId: user.id,
       changedBy: 'self',
-    });
+    }));
     return Result.ok(undefined);
   }
 
@@ -176,9 +177,9 @@ export class ChangePasswordUseCase {
     targetUserId: string,
     reason: 'bad_current_password' | 'concurrent_change',
   ): void {
-    this._logger.warn('user.password.change_rejected', {
+    logSafely(this._logger, 'warn', 'user.password.change_rejected', () => ({
       targetUserId,
       reason,
-    });
+    }));
   }
 }

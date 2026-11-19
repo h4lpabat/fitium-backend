@@ -11,6 +11,7 @@ import {
   fromDomainError,
   fromRepositoryError,
 } from 'src/application/errors/error.mapper';
+import { logSafely } from 'src/application/shared/log-safely';
 
 export interface ChangeUserStatusInput {
   /** Usuario cuyo estado se cambia (`:id` de la ruta). */
@@ -204,7 +205,11 @@ export class ChangeUserStatusUseCase {
     from: UserStatus,
     to: UserStatus,
   ): void {
-    this.logger.info('user.status.changed', { targetUserId, from, to });
+    logSafely(this.logger, 'info', 'user.status.changed', () => ({
+      targetUserId,
+      from,
+      to,
+    }));
   }
 
   /**
@@ -216,7 +221,10 @@ export class ChangeUserStatusUseCase {
     targetUserId: string,
     reason: StatusChangeRejection,
   ): void {
-    this.logger.warn('user.status.change_rejected', { targetUserId, reason });
+    logSafely(this.logger, 'warn', 'user.status.change_rejected', () => ({
+      targetUserId,
+      reason,
+    }));
   }
 
   private selfDeactivation(): ApplicationError {

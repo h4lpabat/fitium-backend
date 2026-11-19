@@ -23,6 +23,7 @@ import { applyStockDelta } from '../inventory-movement/apply-stock-delta';
 import { CancelSaleInput } from './dtos/cancel-sale.input';
 import { SaleDetailOutput } from './dtos/sale.output';
 import { loadSaleDetail } from './load-sale-detail';
+import { logSafely } from 'src/application/shared/log-safely';
 
 /**
  * Anula una venta (`POST /sales/:id/cancel`) en UNA transacción.
@@ -264,7 +265,7 @@ export class CancelSaleUseCase {
 
     // Después del commit: un rollback nunca registra "venta anulada".
     const { detail, audit } = transactionResult.getValue();
-    this.logger.info('sale.cancelled', {
+    logSafely(this.logger, 'info', 'sale.cancelled', () => ({
       saleId: detail.id,
       previousStatus: audit.previousStatus,
       paymentType: detail.paymentType,
@@ -284,7 +285,7 @@ export class CancelSaleUseCase {
       // El motivo es texto libre (puede traer datos personales): solo su
       // longitud. El texto completo queda en la venta (GET /sales/:id).
       reasonLength: Array.from(detail.cancellationReason ?? '').length,
-    });
+    }));
 
     return Result.ok(detail);
   }
@@ -298,7 +299,10 @@ export class CancelSaleUseCase {
    */
   private logFailure(saleId: string, error: ApplicationError): void {
     if (error.kind === 'INFRASTRUCTURE' || error.kind === 'INTERNAL') {
-      this.logger.warn('sale.cancel.failed', { saleId, code: error.code });
+      logSafely(this.logger, 'warn', 'sale.cancel.failed', () => ({
+        saleId,
+        code: error.code,
+      }));
       return;
     }
     if (error.kind === 'CONFLICT' && AUDITED_REJECTIONS.has(error.code)) {
@@ -309,7 +313,7 @@ export class CancelSaleUseCase {
           data[key] = details[key];
         }
       }
-      this.logger.warn('sale.cancel.rejected', data);
+      logSafely(this.logger, 'warn', 'sale.cancel.rejected', () => data);
     }
   }
 }

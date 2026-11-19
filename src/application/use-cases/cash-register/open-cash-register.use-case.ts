@@ -11,6 +11,7 @@ import { CashRegisterErrorCode } from 'src/application/errors/cash-register-erro
 import { CashRegister } from 'src/domain/entities/cash-register.entity';
 import { AppLogger } from 'src/application/shared/app-logger';
 import { CashRegisterMapper } from 'src/application/mappers/cash-register.mapper';
+import { logSafely } from 'src/application/shared/log-safely';
 
 /**
  * Abre una caja. Solo puede haber una abierta a la vez (I-02):
@@ -76,10 +77,10 @@ export class OpenCashRegisterUseCase {
       savedCashRegister.getValue(),
     );
 
-    this.logger.info('cash_register.opened', {
+    logSafely(this.logger, 'info', 'cash_register.opened', () => ({
       cashRegisterId: output.id,
       initialAmount: output.initialAmount,
-    });
+    }));
 
     return Result.ok(output);
   }
@@ -90,10 +91,10 @@ export class OpenCashRegisterUseCase {
   ): Result<CreateCashRegisterOutput, ApplicationError> {
     const error = alreadyOpen();
 
-    this.logger.warn('cash_register.open.rejected', {
+    logSafely(this.logger, 'warn', 'cash_register.open.rejected', () => ({
       code: error.code,
       openCashRegisterId,
-    });
+    }));
 
     return Result.fail(error);
   }
@@ -107,7 +108,9 @@ export class OpenCashRegisterUseCase {
     error: ApplicationError,
   ): Result<CreateCashRegisterOutput, ApplicationError> {
     if (isServerFailure(error)) {
-      this.logger.warn('cash_register.open.failed', { code: error.code });
+      logSafely(this.logger, 'warn', 'cash_register.open.failed', () => ({
+        code: error.code,
+      }));
     }
 
     return Result.fail(error);

@@ -10,6 +10,7 @@ import { AppLogger } from 'src/application/shared/app-logger';
 import { UnitOfWork } from 'src/application/shared/unit-of-work';
 import { CloseCashRegisterInput } from './dtos/close-cash-register.input';
 import { CloseCashRegisterOutput } from './dtos/close-cash-register.output';
+import { logSafely } from 'src/application/shared/log-safely';
 
 /**
  * Cierre de caja con arqueo: `expected = initialAmount + Σ pagos CASH de
@@ -164,26 +165,26 @@ export class CloseCashRegisterUseCase {
     };
 
     if (output.difference !== 0) {
-      this.logger.warn('cash_register.closed', data);
+      logSafely(this.logger, 'warn', 'cash_register.closed', () => data);
     } else {
-      this.logger.info('cash_register.closed', data);
+      logSafely(this.logger, 'info', 'cash_register.closed', () => data);
     }
   }
 
   private logFailure(cashRegisterId: string, error: ApplicationError): void {
     if (error.code === CashRegisterErrorCode.ALREADY_CLOSED) {
-      this.logger.warn('cash_register.close.rejected', {
+      logSafely(this.logger, 'warn', 'cash_register.close.rejected', () => ({
         cashRegisterId,
         code: error.code,
-      });
+      }));
       return;
     }
 
     if (error.kind === 'INFRASTRUCTURE' || error.kind === 'INTERNAL') {
-      this.logger.warn('cash_register.close.failed', {
+      logSafely(this.logger, 'warn', 'cash_register.close.failed', () => ({
         cashRegisterId,
         code: error.code,
-      });
+      }));
     }
   }
 }

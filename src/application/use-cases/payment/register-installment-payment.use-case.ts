@@ -13,6 +13,7 @@ import { PaymentTypeEnum } from 'src/domain/entities/sale.entity';
 import { Result } from 'src/shared/result';
 import { RegisterInstallmentPaymentInput } from './dtos/register-installment-payment.input';
 import { RegisterInstallmentPaymentOutput } from './dtos/register-installment-payment.output';
+import { logSafely } from 'src/application/shared/log-safely';
 
 /**
  * Registra un abono a una venta a plazos en UNA transacción.
@@ -215,10 +216,10 @@ export class RegisterInstallmentPaymentUseCase {
       // Solo fallos de infraestructura: los rechazos de negocio (sin caja,
       // venta pagada/anulada, monto excedido) ya salen en el access log.
       if (error.kind === 'INFRASTRUCTURE' || error.kind === 'INTERNAL') {
-        this.logger.warn('payment.installment.failed', {
+        logSafely(this.logger, 'warn', 'payment.installment.failed', () => ({
           saleId: input.saleId,
           code: error.code,
-        });
+        }));
       }
 
       return Result.fail(error);
@@ -226,7 +227,7 @@ export class RegisterInstallmentPaymentUseCase {
 
     // Después del commit: un rollback nunca registra "abono registrado".
     const output = transactionResult.getValue();
-    this.logger.info('payment.installment.registered', {
+    logSafely(this.logger, 'info', 'payment.installment.registered', () => ({
       paymentId: output.payment.id,
       saleId: output.sale.id,
       // Caja ABIERTA donde entra el dinero (puede no ser la de la venta).
@@ -235,7 +236,7 @@ export class RegisterInstallmentPaymentUseCase {
       method: output.payment.method,
       pendingBalance: output.sale.pendingBalance,
       saleStatus: output.sale.status,
-    });
+    }));
 
     return Result.ok(output);
   }

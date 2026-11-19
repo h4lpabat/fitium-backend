@@ -15,6 +15,7 @@ import { AppLogger } from 'src/application/shared/app-logger';
 import { UnitOfWork } from 'src/application/shared/unit-of-work';
 import { CreateAdjustmentInventoryMovementInput } from './dtos/create-adjustment-inventory-movement.input';
 import { applyStockDelta } from './apply-stock-delta';
+import { logSafely } from 'src/application/shared/log-safely';
 
 /**
  * Ajuste de inventario por STOCK OBJETIVO (conteo físico).
@@ -153,13 +154,13 @@ export class CreateAdjustmentInventoryMovementUseCase {
 
     const { output, observedStock } = transactionResult.getValue();
 
-    this.logger.info('inventory.adjustment.registered', {
+    logSafely(this.logger, 'info', 'inventory.adjustment.registered', () => ({
       movementId: output.id,
       productId: output.productId,
       delta: output.quantity,
       observedStock,
       targetStock: input.targetStock,
-    });
+    }));
 
     return Result.ok(output);
   }
@@ -175,12 +176,17 @@ export class CreateAdjustmentInventoryMovementUseCase {
     };
 
     if (error.code === InventoryErrorCode.INSUFFICIENT_STOCK) {
-      this.logger.warn('inventory.adjustment.rejected', data);
+      logSafely(
+        this.logger,
+        'warn',
+        'inventory.adjustment.rejected',
+        () => data,
+      );
       return;
     }
 
     if (error.kind === 'INFRASTRUCTURE' || error.kind === 'INTERNAL') {
-      this.logger.warn('inventory.adjustment.failed', data);
+      logSafely(this.logger, 'warn', 'inventory.adjustment.failed', () => data);
     }
   }
 }

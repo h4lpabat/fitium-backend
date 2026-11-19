@@ -13,6 +13,7 @@ import { User } from 'src/domain/entities/user.entity';
 import { UserMapper } from 'src/application/mappers/user.mapper';
 import { PasswordHasher } from 'src/domain/services/password-hasher.service';
 import { Password } from 'src/domain/value-objects/password.vo';
+import { logSafely } from 'src/application/shared/log-safely';
 
 export class RegisterAdminUseCase {
   constructor(
@@ -105,7 +106,9 @@ export class RegisterAdminUseCase {
 
     // Solo el id: nada de nombre ni correo (datos personales). El actor que
     // registra lo añade el logger desde el contexto de la petición.
-    this._logger.info('user.admin.registered', { targetUserId: created.id });
+    logSafely(this._logger, 'info', 'user.admin.registered', () => ({
+      targetUserId: created.id,
+    }));
 
     return Result.ok(UserMapper.toResponseDTO(created));
   }

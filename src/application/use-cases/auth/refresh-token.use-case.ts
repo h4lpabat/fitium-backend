@@ -17,6 +17,7 @@ import {
   hashRefreshToken,
   refreshTokenMatchesHash,
 } from './refresh-token-hash';
+import { logSafely } from 'src/application/shared/log-safely';
 
 /** Motivo de `auth.refresh.rejected` (solo en el log, no en la respuesta). */
 type RefreshRejectionReason =
@@ -221,7 +222,9 @@ export class RefreshTokenUseCase {
 
     // debug y no info: cada cliente activo renueva cada ~15 min (vida del
     // access token); a nivel info sería ruido. Los rechazos sí van a warn.
-    this._logger.debug('auth.refresh.succeeded', { userId: user.id });
+    logSafely(this._logger, 'debug', 'auth.refresh.succeeded', () => ({
+      userId: user.id,
+    }));
     return Result.ok(output);
   }
 
@@ -233,7 +236,10 @@ export class RefreshTokenUseCase {
    * log de acceso).
    */
   private logRejected(userId: string, reason: RefreshRejectionReason): void {
-    this._logger.warn('auth.refresh.rejected', { userId, reason });
+    logSafely(this._logger, 'warn', 'auth.refresh.rejected', () => ({
+      userId,
+      reason,
+    }));
   }
 
   /**
@@ -250,9 +256,11 @@ export class RefreshTokenUseCase {
     sessionsRevoked: boolean,
     error?: unknown,
   ): void {
-    this._logger.warn(
+    logSafely(
+      this._logger,
+      'warn',
       'auth.refresh.reuse_detected',
-      { userId, sessionsRevoked },
+      () => ({ userId, sessionsRevoked }),
       error,
     );
   }
