@@ -4,6 +4,7 @@ import {
 } from 'src/api/dtos/sale/create-sale.request';
 import { InventoryErrorCode } from 'src/application/errors/inventory-error-codes';
 import { SaleErrorCode } from 'src/application/errors/sale-error-codes';
+import { FakeAppLogger } from 'src/application/shared/testing/fake-app-logger';
 import {
   UnitOfWork,
   UnitOfWorkRepositories,
@@ -207,11 +208,13 @@ function setup(mutate?: (db: Db) => void) {
     holder,
     repos as unknown as UnitOfWorkRepositories,
   );
+  const logger = new FakeAppLogger();
   return {
     holder,
     repos,
-    cash: new CreateCashSaleUseCase(uow),
-    installments: new CreateInstallmentsSaleUseCase(uow),
+    logger,
+    cash: new CreateCashSaleUseCase(uow, logger),
+    installments: new CreateInstallmentsSaleUseCase(uow, logger),
   };
 }
 
@@ -516,6 +519,169 @@ describe('CreateInstallmentsSaleUseCase', () => {
 
     expect(result.getError().kind).toBe('VALIDATION');
     expect(repos.cashRegisterRepository.lockOpenForSale).not.toHaveBeenCalled();
+  });
+});
+
+describe('Logs de registro de venta', () => {
+  it('contado: un solo sale.registered (info) DESPUÉS de confirmar, con las claves exactas', async () => {
+    const { cash, logger } = setup();
+
+    const result = await cash.execute(USER_ID, {
+      cashRegisterId: CASH_ID,
+      items: [
+        { productId: P1, quantity: 2 },
+        { productId: P2, quantity: 1 },
+      ],
+      paymentMethod: 'CARD',
+    });
+
+    expect(result.isSuccess()).toBe(true);
+    expect(logger.events()).toEqual(['sale.registered']);
+    const entry = logger.find('sale.registered');
+    expect(entry?.level).toBe('info');
+    expect(entry?.data).toEqual({
+      saleId: SALE_ID,
+      paymentType: PaymentTypeEnum.CASH,
+      status: SaleStatusEnum.PAID,
+      total: 250_000,
+      paidAmount: 250_000,
+      pendingBalance: 0,
+      paymentMethod: PaymentMethodEnum.CARD,
+      cashRegisterId: CASH_ID,
+      customerId: null,
+      itemCount: 2,
+      productLineCount: 2,
+      membershipPlanLineCount: 0,
+      memberships: [],
+    });
+  });
+
+  it('a plazos con abono inicial: paidAmount = abono y pendingBalance = resto', async () => {
+    const { installments, logger } = setup();
+
+    await installments.execute(USER_ID, {
+      cashRegisterId: CASH_ID,
+      customerId: CUSTOMER_ID,
+      items: [{ productId: P1, quantity: 1 }],
+      initialPayment: { amount: 30_000, method: 'TRANSFER' },
+    });
+
+    expect(logger.find('sale.registered')?.data).toEqual({
+      saleId: SALE_ID,
+      paymentType: PaymentTypeEnum.INSTALLMENTS,
+      status: SaleStatusEnum.PENDING,
+      total: 100_000,
+      paidAmount: 30_000,
+      pendingBalance: 70_000,
+      paymentMethod: PaymentMethodEnum.TRANSFER,
+      cashRegisterId: CASH_ID,
+      customerId: CUSTOMER_ID,
+      itemCount: 1,
+      productLineCount: 1,
+      membershipPlanLineCount: 0,
+      memberships: [],
+    });
+  });
+
+  it('a plazos sin abono: paidAmount 0 y paymentMethod null', async () => {
+    const { installments, logger } = setup();
+
+    await installments.execute(USER_ID, {
+      cashRegisterId: CASH_ID,
+      customerId: CUSTOMER_ID,
+      items: [{ productId: P2, quantity: 2 }],
+    });
+
+    expect(logger.find('sale.registered')?.data).toMatchObject({
+      paidAmount: 0,
+      pendingBalance: 100_000,
+      paymentMethod: null,
+    });
+  });
+
+  it('rollback por fallo de repositorio: NO hay sale.registered y sí un sale.register.failed (error) con el error', async () => {
+    const { cash, logger, repos } = setup();
+    const repoError = RepositoryError.unknown('boom');
+    repos.inventoryMovementRepository.create.mockResolvedValueOnce(
+      Result.fail(repoError),
+    );
+
+    const result = await cash.execute(USER_ID, {
+      cashRegisterId: CASH_ID,
+      items: [{ productId: P1, quantity: 1 }],
+      paymentMethod: 'CASH',
+    });
+
+    expect(result.isFailure()).toBe(true);
+    expect(logger.has('sale.registered')).toBe(false);
+    expect(logger.events()).toEqual(['sale.register.failed']);
+    const entry = logger.find('sale.register.failed');
+    expect(entry?.level).toBe('error');
+    expect(entry?.data).toEqual({
+      paymentType: PaymentTypeEnum.CASH,
+      cashRegisterId: CASH_ID,
+      customerId: null,
+      itemCount: 1,
+      code: 'UNKNOWN',
+    });
+    expect(entry?.error).toBe(result.getError());
+  });
+
+  it('una excepción inesperada (no ApplicationError) también se registra como sale.register.failed', async () => {
+    const { installments, logger, repos } = setup();
+    repos.saleRepository.register.mockRejectedValueOnce(new Error('kaput'));
+
+    const result = await installments.execute(USER_ID, {
+      cashRegisterId: CASH_ID,
+      customerId: CUSTOMER_ID,
+      items: [{ productId: P1, quantity: 1 }],
+    });
+
+    expect(result.getError().code).toBe(SaleErrorCode.CREATE_FAILED);
+    expect(logger.events()).toEqual(['sale.register.failed']);
+    expect(logger.find('sale.register.failed')?.data).toEqual({
+      paymentType: PaymentTypeEnum.INSTALLMENTS,
+      cashRegisterId: CASH_ID,
+      customerId: CUSTOMER_ID,
+      itemCount: 1,
+      code: SaleErrorCode.CREATE_FAILED,
+    });
+  });
+
+  it('rechazos de negocio (caja cerrada, stock insuficiente, producto inactivo) y validaciones NO generan logs', async () => {
+    const closed = setup((db) => {
+      db.cashOpen = false;
+    });
+    await closed.cash.execute(USER_ID, {
+      cashRegisterId: CASH_ID,
+      items: [{ productId: P1, quantity: 1 }],
+      paymentMethod: 'CASH',
+    });
+    expect(closed.logger.entries).toEqual([]);
+
+    const noStock = setup((db) => {
+      db.products[P2].stock = 0;
+    });
+    await noStock.cash.execute(USER_ID, {
+      cashRegisterId: CASH_ID,
+      items: [{ productId: P2, quantity: 1 }],
+      paymentMethod: 'CASH',
+    });
+    expect(noStock.logger.entries).toEqual([]);
+
+    const invalid = setup();
+    await invalid.installments.execute(USER_ID, {
+      cashRegisterId: CASH_ID,
+      customerId: CUSTOMER_ID,
+      items: [{ productId: P1, quantity: 1 }],
+      initialPayment: { amount: 100_000, method: 'CASH' },
+    });
+    await invalid.cash.execute(USER_ID, {
+      cashRegisterId: CASH_ID,
+      items: [{ productId: P1, quantity: 1 }],
+      paymentMethod: 'BITCOIN',
+    });
+    expect(invalid.logger.entries).toEqual([]);
   });
 });
 

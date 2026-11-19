@@ -1,5 +1,6 @@
 import { AuthErrorCode } from 'src/application/errors/error-codes';
 import { SaleErrorCode } from 'src/application/errors/sale-error-codes';
+import { FakeAppLogger } from 'src/application/shared/testing/fake-app-logger';
 import {
   UnitOfWork,
   UnitOfWorkRepositories,
@@ -309,12 +310,14 @@ function setup(mutate?: (db: Db) => void) {
     repos as unknown as UnitOfWorkRepositories,
   );
   const clock = () => NOW;
+  const logger = new FakeAppLogger();
   return {
     holder,
     repos,
     calls,
-    cash: new CreateCashSaleUseCase(uow, clock),
-    installments: new CreateInstallmentsSaleUseCase(uow, clock),
+    logger,
+    cash: new CreateCashSaleUseCase(uow, logger, clock),
+    installments: new CreateInstallmentsSaleUseCase(uow, logger, clock),
   };
 }
 
@@ -654,5 +657,103 @@ describe('registerSale con líneas de plan', () => {
       expect(result.getError().code).toBe(SaleErrorCode.INVALID_ITEMS);
     }
     expect(repos.cashRegisterRepository.lockOpenForSale).not.toHaveBeenCalled();
+  });
+});
+
+describe('Logs de registro de venta con plan', () => {
+  it('sale.registered incluye la membresía creada con su inicio encadenado (renovación)', async () => {
+    const { cash, logger } = setup((db) => {
+      db.memberships.push(activeMembership('2026-11-20', '2026-12-01'));
+    });
+
+    const result = await cash.execute(USER_ID, {
+      cashRegisterId: CASH_ID,
+      customerId: CUSTOMER_ID,
+      items: [{ productId: PRODUCT_ID, quantity: 1 }, { planId: MONTHLY }],
+      paymentMethod: 'CASH',
+    });
+
+    expect(result.isSuccess()).toBe(true);
+    const out = result.getValue();
+    const entry = logger.find('sale.registered');
+    expect(entry?.level).toBe('info');
+    expect(entry?.data).toMatchObject({
+      saleId: SALE_ID,
+      customerId: CUSTOMER_ID,
+      itemCount: 2,
+      productLineCount: 1,
+      membershipPlanLineCount: 1,
+    });
+    expect(entry?.data?.memberships).toEqual([
+      {
+        membershipId: out.memberships[0].id,
+        planId: MONTHLY,
+        startDate: '2026-12-01',
+        endDate: '2027-01-01',
+        chainedRenewal: true,
+      },
+    ]);
+  });
+
+  it('sin membresía vigente: chainedRenewal false y startDate = hoy (Bogotá)', async () => {
+    const { cash, logger } = setup();
+
+    await cash.execute(USER_ID, {
+      cashRegisterId: CASH_ID,
+      customerId: CUSTOMER_ID,
+      items: [{ planId: WEEKLY }],
+      paymentMethod: 'CARD',
+    });
+
+    expect(logger.find('sale.registered')?.data?.memberships).toEqual([
+      expect.objectContaining({
+        planId: WEEKLY,
+        startDate: '2026-11-14',
+        endDate: '2026-11-21',
+        chainedRenewal: false,
+      }),
+    ]);
+  });
+
+  it('fallo al crear la membresía (rollback): sin sale.registered, con sale.register.failed', async () => {
+    const { cash, logger, repos } = setup();
+    repos.membershipRepository.create.mockResolvedValueOnce(
+      Result.fail(RepositoryError.unavailable('db caída')),
+    );
+
+    const result = await cash.execute(USER_ID, {
+      cashRegisterId: CASH_ID,
+      customerId: CUSTOMER_ID,
+      items: [{ planId: MONTHLY }],
+      paymentMethod: 'CASH',
+    });
+
+    expect(result.isFailure()).toBe(true);
+    expect(logger.has('sale.registered')).toBe(false);
+    expect(logger.find('sale.register.failed')).toMatchObject({
+      level: 'error',
+      data: {
+        paymentType: PaymentTypeEnum.CASH,
+        cashRegisterId: CASH_ID,
+        customerId: CUSTOMER_ID,
+        itemCount: 1,
+        code: 'UNAVAILABLE',
+      },
+    });
+  });
+
+  it('plan inactivo (rechazo de negocio): ningún log', async () => {
+    const { cash, logger } = setup((db) => {
+      db.plans[MONTHLY].isActive = false;
+    });
+
+    await cash.execute(USER_ID, {
+      cashRegisterId: CASH_ID,
+      customerId: CUSTOMER_ID,
+      items: [{ planId: MONTHLY }],
+      paymentMethod: 'CASH',
+    });
+
+    expect(logger.entries).toEqual([]);
   });
 });

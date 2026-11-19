@@ -1,4 +1,5 @@
 import { Test } from '@nestjs/testing';
+import { AppLogger } from 'src/application/shared/app-logger';
 import { UnitOfWork } from 'src/application/shared/unit-of-work';
 import { FindAllPaymentsUseCase } from 'src/application/use-cases/payment/find-all-payments.use-case';
 import { FindByIdPaymentUseCase } from 'src/application/use-cases/payment/find-by-id-payment.use-case';
@@ -28,5 +29,19 @@ describe('PaymentModule (DI)', () => {
       expect(moduleRef.get(useCase)).toBeInstanceOf(useCase);
     }
     expect(moduleRef.get(UnitOfWork)).toBeInstanceOf(PrismaUnitOfWork);
+  });
+
+  it('inyecta el AppLogger global en el caso de uso de abonos', async () => {
+    const moduleRef = await Test.createTestingModule({
+      imports: [LoggingModule, PaymentModule],
+    })
+      .overrideProvider(PrismaService)
+      .useValue({})
+      .compile();
+
+    const useCase = moduleRef.get(RegisterInstallmentPaymentUseCase);
+    expect((useCase as unknown as { logger: unknown }).logger).toBe(
+      moduleRef.get(AppLogger),
+    );
   });
 });

@@ -1,5 +1,6 @@
 import { AuthErrorCode } from 'src/application/errors/error-codes';
 import { PaymentErrorCode } from 'src/application/errors/payment-error-codes';
+import { FakeAppLogger } from 'src/application/shared/testing/fake-app-logger';
 import {
   UnitOfWork,
   UnitOfWorkRepositories,
@@ -183,11 +184,13 @@ function setup(mutate?: (db: Db) => void) {
     holder,
     repos as unknown as UnitOfWorkRepositories,
   );
+  const logger = new FakeAppLogger();
   return {
     holder,
     repos,
     uow,
-    useCase: new RegisterInstallmentPaymentUseCase(uow),
+    logger,
+    useCase: new RegisterInstallmentPaymentUseCase(uow, logger),
   };
 }
 
@@ -419,5 +422,90 @@ describe('RegisterInstallmentPaymentUseCase', () => {
       expect(holder.db.sales[SALE_ID].pendingBalance).toBe(60_000);
       expect(holder.db.payments).toHaveLength(0);
     });
+  });
+});
+
+describe('RegisterInstallmentPaymentUseCase: logs', () => {
+  it('abono parcial: un solo payment.installment.registered (info) DESPUÉS de confirmar, con las claves exactas', async () => {
+    const { useCase, logger } = setup();
+
+    const result = await useCase.execute(USER_ID, {
+      saleId: SALE_ID,
+      amount: 20_000,
+      method: PaymentMethodEnum.TRANSFER,
+    });
+
+    expect(result.isSuccess()).toBe(true);
+    expect(logger.events()).toEqual(['payment.installment.registered']);
+    const entry = logger.find('payment.installment.registered');
+    expect(entry?.level).toBe('info');
+    expect(entry?.data).toEqual({
+      paymentId: PAYMENT_ID,
+      saleId: SALE_ID,
+      // La caja ABIERTA donde entra el dinero, no la caja original.
+      cashRegisterId: CASH_ID,
+      amount: 20_000,
+      method: PaymentMethodEnum.TRANSFER,
+      pendingBalance: 40_000,
+      saleStatus: SaleStatusEnum.PENDING,
+    });
+  });
+
+  it('abono que liquida: pendingBalance 0 y saleStatus PAID', async () => {
+    const { useCase, logger } = setup();
+
+    await useCase.execute(USER_ID, input(60_000));
+
+    expect(logger.find('payment.installment.registered')?.data).toMatchObject({
+      amount: 60_000,
+      pendingBalance: 0,
+      saleStatus: SaleStatusEnum.PAID,
+    });
+  });
+
+  it('fallo al guardar el pago (rollback): sin registered, con payment.installment.failed (error) y el error', async () => {
+    const { useCase, logger, repos } = setup();
+    repos.paymentRepository.create.mockResolvedValueOnce(
+      Result.fail(RepositoryError.timeout()),
+    );
+
+    const result = await useCase.execute(USER_ID, input(20_000));
+
+    expect(result.isFailure()).toBe(true);
+    expect(logger.events()).toEqual(['payment.installment.failed']);
+    const entry = logger.find('payment.installment.failed');
+    expect(entry?.level).toBe('error');
+    expect(entry?.data).toEqual({ saleId: SALE_ID, code: 'TIMEOUT' });
+    expect(entry?.error).toBe(result.getError());
+  });
+
+  it('excepción inesperada -> payment.installment.failed con PAYMENT_CREATE_FAILED', async () => {
+    const { useCase, logger, repos } = setup();
+    repos.saleRepository.update.mockRejectedValueOnce(new Error('kaput'));
+
+    const result = await useCase.execute(USER_ID, input(20_000));
+
+    expect(result.getError().code).toBe(PaymentErrorCode.CREATE_FAILED);
+    expect(logger.events()).toEqual(['payment.installment.failed']);
+    expect(logger.find('payment.installment.failed')?.data).toEqual({
+      saleId: SALE_ID,
+      code: PaymentErrorCode.CREATE_FAILED,
+    });
+  });
+
+  it('rechazos de negocio y validaciones (sin caja, monto excedido, venta inexistente): ningún log', async () => {
+    const noCash = setup((db) => {
+      db.openCashId = null;
+    });
+    await noCash.useCase.execute(USER_ID, input(10_000));
+    expect(noCash.logger.entries).toEqual([]);
+
+    const exceeds = setup();
+    await exceeds.useCase.execute(USER_ID, input(999_999));
+    expect(exceeds.logger.entries).toEqual([]);
+
+    const missing = setup();
+    await missing.useCase.execute(USER_ID, input(10_000, MISSING_SALE_ID));
+    expect(missing.logger.entries).toEqual([]);
   });
 });

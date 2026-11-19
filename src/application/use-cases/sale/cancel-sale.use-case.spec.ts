@@ -1,5 +1,6 @@
 import { AuthErrorCode } from 'src/application/errors/error-codes';
 import { SaleErrorCode } from 'src/application/errors/sale-error-codes';
+import { FakeAppLogger } from 'src/application/shared/testing/fake-app-logger';
 import {
   UnitOfWork,
   UnitOfWorkRepositories,
@@ -325,10 +326,12 @@ function setup(mutate?: (db: Db) => void, failMovementAt?: number) {
     holder,
     repos as unknown as UnitOfWorkRepositories,
   );
+  const logger = new FakeAppLogger();
   return {
     holder,
     repos,
-    useCase: new CancelSaleUseCase(uow, () => NOW),
+    logger,
+    useCase: new CancelSaleUseCase(uow, logger, () => NOW),
   };
 }
 
@@ -895,5 +898,172 @@ describe('CancelSaleUseCase', () => {
     expect(result.getError().kind).toBe('INTERNAL');
     expect(result.getError().code).toBe(SaleErrorCode.CANCEL_FAILED);
     expect(result.getError().message).toBe('No se pudo anular la venta');
+  });
+});
+
+describe('CancelSaleUseCase: logs', () => {
+  const alreadyCancelled = (db: Db) => {
+    db.sales[SALE_ID] = makeSale({
+      status: SaleStatusEnum.CANCELLED,
+      cancelledAt: NOW,
+      cancelledById: SELLER_ID,
+      cancellationReason: 'Error de digitación',
+    });
+  };
+
+  it('éxito: un solo sale.cancelled (info) con las claves exactas; el motivo (texto libre) solo como longitud', async () => {
+    const { useCase, logger } = setup();
+
+    const result = await useCase.execute(CANCELLER_ID, SALE_ID, {
+      reason: `  ${REASON}  `,
+    });
+
+    expect(result.isSuccess()).toBe(true);
+    expect(logger.events()).toEqual(['sale.cancelled']);
+    const entry = logger.find('sale.cancelled');
+    expect(entry?.level).toBe('info');
+    expect(entry?.data).toEqual({
+      saleId: SALE_ID,
+      previousStatus: SaleStatusEnum.PAID,
+      paymentType: PaymentTypeEnum.CASH,
+      total: 150_000,
+      reversedAmount: 150_000,
+      pendingBalance: 0,
+      cashRegisterId: SALE_CASH_ID,
+      customerId: CUSTOMER_ID,
+      restoredStockLineCount: 2,
+      restoredStockUnits: 3,
+      cancelledMembershipCount: 1,
+      reasonLength: REASON.length,
+    });
+    expect(JSON.stringify(entry)).not.toContain(REASON);
+  });
+
+  it('venta a plazos PENDING: previousStatus PENDING, reversedAmount = abonos y saldo conservado', async () => {
+    const { useCase, logger } = setup((db) => {
+      db.sales[SALE_ID] = makeSale({
+        paymentType: PaymentTypeEnum.INSTALLMENTS,
+        total: 250_000,
+        pendingBalance: 100_000,
+        status: SaleStatusEnum.PENDING,
+      });
+    });
+
+    await useCase.execute(CANCELLER_ID, SALE_ID, { reason: REASON });
+
+    expect(logger.find('sale.cancelled')?.data).toMatchObject({
+      previousStatus: SaleStatusEnum.PENDING,
+      paymentType: PaymentTypeEnum.INSTALLMENTS,
+      total: 250_000,
+      reversedAmount: 150_000,
+      pendingBalance: 100_000,
+    });
+  });
+
+  it('caja de la venta cerrada -> sale.cancel.rejected (warn) con la caja, sin sale.cancelled', async () => {
+    const { useCase, logger } = setup((db) => {
+      db.registerOpen = false;
+    });
+
+    await useCase.execute(CANCELLER_ID, SALE_ID, { reason: REASON });
+
+    expect(logger.events()).toEqual(['sale.cancel.rejected']);
+    const entry = logger.find('sale.cancel.rejected');
+    expect(entry?.level).toBe('warn');
+    expect(entry?.data).toEqual({
+      saleId: SALE_ID,
+      code: SaleErrorCode.CASH_REGISTER_CLOSED,
+      cashRegisterId: SALE_CASH_ID,
+    });
+  });
+
+  it('venta ya anulada -> sale.cancel.rejected (warn) solo con saleId y código', async () => {
+    const { useCase, logger } = setup(alreadyCancelled);
+
+    await useCase.execute(CANCELLER_ID, SALE_ID, { reason: REASON });
+
+    expect(logger.events()).toEqual(['sale.cancel.rejected']);
+    const entry = logger.find('sale.cancel.rejected');
+    expect(entry?.level).toBe('warn');
+    expect(entry?.data).toEqual({
+      saleId: SALE_ID,
+      code: SaleErrorCode.ALREADY_CANCELLED,
+    });
+  });
+
+  it('plan posterior encadenado -> sale.cancel.rejected (warn) con la venta y membresía posteriores', async () => {
+    const { useCase, logger } = setup((db) => {
+      db.sales[LATER_SALE_ID] = makeSale({ id: LATER_SALE_ID });
+      db.memberships.push(
+        membership(
+          MEMBERSHIP_LATER,
+          MembershipStatusEnum.ACTIVE,
+          '2027-01-01T00:00:00.000Z',
+          LATER_SALE_ID,
+          '2026-12-01T00:00:00.000Z',
+        ),
+      );
+    });
+
+    const result = await useCase.execute(CANCELLER_ID, SALE_ID, {
+      reason: REASON,
+    });
+
+    expect(result.getError().code).toBe(SaleErrorCode.HAS_LATER_MEMBERSHIP);
+    expect(logger.events()).toEqual(['sale.cancel.rejected']);
+    expect(logger.find('sale.cancel.rejected')?.data).toEqual({
+      saleId: SALE_ID,
+      code: SaleErrorCode.HAS_LATER_MEMBERSHIP,
+      laterSaleId: LATER_SALE_ID,
+      laterMembershipId: MEMBERSHIP_LATER,
+    });
+  });
+
+  it('no encontrada, motivo inválido o usuario inactivo: ningún log (el access log ya los muestra)', async () => {
+    const missing = setup();
+    await missing.useCase.execute(CANCELLER_ID, MISSING_SALE_ID, {
+      reason: REASON,
+    });
+    expect(missing.logger.entries).toEqual([]);
+
+    const badReason = setup();
+    await badReason.useCase.execute(CANCELLER_ID, SALE_ID, { reason: 'x' });
+    expect(badReason.logger.entries).toEqual([]);
+
+    const inactive = setup((db) => {
+      db.userActive = false;
+    });
+    await inactive.useCase.execute(CANCELLER_ID, SALE_ID, { reason: REASON });
+    expect(inactive.logger.entries).toEqual([]);
+  });
+
+  it('fallo de repositorio a mitad (rollback): sin sale.cancelled, con sale.cancel.failed (error) y el error', async () => {
+    const { useCase, logger } = setup(undefined, 1);
+
+    const result = await useCase.execute(CANCELLER_ID, SALE_ID, {
+      reason: REASON,
+    });
+
+    expect(result.isFailure()).toBe(true);
+    expect(logger.events()).toEqual(['sale.cancel.failed']);
+    const entry = logger.find('sale.cancel.failed');
+    expect(entry?.level).toBe('error');
+    expect(entry?.data).toEqual({ saleId: SALE_ID, code: 'UNKNOWN' });
+    expect(entry?.error).toBe(result.getError());
+  });
+
+  it('excepción inesperada -> sale.cancel.failed con SALE_CANCEL_FAILED', async () => {
+    const { repos, useCase, logger } = setup();
+    repos.saleItemRepository.findBySaleId.mockImplementationOnce(async () => {
+      throw new Error('boom');
+    });
+
+    await useCase.execute(CANCELLER_ID, SALE_ID, { reason: REASON });
+
+    expect(logger.events()).toEqual(['sale.cancel.failed']);
+    expect(logger.find('sale.cancel.failed')?.data).toEqual({
+      saleId: SALE_ID,
+      code: SaleErrorCode.CANCEL_FAILED,
+    });
   });
 });

@@ -1,10 +1,14 @@
 import { RequestMethod } from '@nestjs/common';
 import { METHOD_METADATA, PATH_METADATA } from '@nestjs/common/constants';
 import { Test } from '@nestjs/testing';
+import { AppLogger } from 'src/application/shared/app-logger';
 import { UnitOfWork } from 'src/application/shared/unit-of-work';
 import { FindAllMembershipsUseCase } from 'src/application/use-cases/membership/find-all-memberships.use-case';
 import { FindByIdMembershipUseCase } from 'src/application/use-cases/membership/find-by-id-membership.use-case';
 import { FindMembershipsByCustomerUseCase } from 'src/application/use-cases/membership/find-memberships-by-customer.use-case';
+import { CancelSaleUseCase } from 'src/application/use-cases/sale/cancel-sale.use-case';
+import { CreateCashSaleUseCase } from 'src/application/use-cases/sale/create-cash-sale.use-case';
+import { CreateInstallmentsSaleUseCase } from 'src/application/use-cases/sale/create-installments-sale.use-case';
 import { FindAllSalesUseCase } from 'src/application/use-cases/sale/find-all-sales.use-case';
 import { FindByIdSaleUseCase } from 'src/application/use-cases/sale/find-by-id-sale.use-case';
 import { LoggingModule } from 'src/infrastructure/logging/logging.module';
@@ -58,6 +62,26 @@ describe('MembershipModule / SaleModule consultas (DI)', () => {
     expect(moduleRef.get(PrismaMembershipRepository)).toBeInstanceOf(
       PrismaMembershipRepository,
     );
+  });
+
+  it('SaleModule inyecta el AppLogger global en los casos de uso que escriben', async () => {
+    const moduleRef = await Test.createTestingModule({
+      imports: [LoggingModule, SaleModule],
+    })
+      .overrideProvider(PrismaService)
+      .useValue({})
+      .compile();
+
+    const logger = moduleRef.get(AppLogger);
+    for (const useCase of [
+      CreateCashSaleUseCase,
+      CreateInstallmentsSaleUseCase,
+      CancelSaleUseCase,
+    ]) {
+      expect(
+        (moduleRef.get(useCase) as unknown as { logger: unknown }).logger,
+      ).toBe(logger);
+    }
   });
 
   it('membresías: solo lectura y `customer/:customerId` antes de `:id`', () => {
