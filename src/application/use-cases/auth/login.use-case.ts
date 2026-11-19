@@ -12,6 +12,19 @@ import {
   fromDomainError,
   fromRepositoryError,
 } from 'src/application/errors/error.mapper';
+import { AppLogger } from 'src/application/shared/app-logger';
+import { loginFingerprint } from './login-fingerprint';
+
+/**
+ * Motivo interno de un login fallido (`auth.login.failed`). La respuesta HTTP
+ * sigue siendo genérica (401 INVALID_CREDENTIALS para unknown_user y
+ * bad_credentials): el motivo solo queda en el log.
+ */
+type LoginFailureReason =
+  | 'unknown_user'
+  | 'bad_credentials'
+  | 'inactive_user'
+  | 'session_conflict';
 
 /**
  * Inicio de sesión con política de UNA sola sesión activa por usuario.
@@ -39,7 +52,13 @@ export class LoginUseCase {
     private readonly _userRepository: UserRepository,
     private readonly _passwordHasher: PasswordHasher,
     private readonly _jwtService: TokenService,
-  ) {}
+    private readonly _logger: AppLogger,
+    private readonly _fingerprintKey: string,
+  ) {
+    if (typeof _fingerprintKey !== 'string' || _fingerprintKey.length === 0) {
+      throw new Error('LoginUseCase requiere una clave de huella no vacía');
+    }
+  }
 
   async execute(
     input: LoginInput,
@@ -71,6 +90,11 @@ export class LoginUseCase {
     }
 
     if (!user || !passwordOk) {
+      this.logFailure(
+        email,
+        user ? 'bad_credentials' : 'unknown_user',
+        user?.id ?? undefined,
+      );
       return Result.fail(
         ApplicationError.unauthorized(
           'Credenciales inválidas',
@@ -80,6 +104,7 @@ export class LoginUseCase {
     }
 
     if (!user.isActive) {
+      this.logFailure(email, 'inactive_user', user.id ?? undefined);
       return Result.fail(
         ApplicationError.forbidden(
           'La cuenta está desactivada',
@@ -157,6 +182,7 @@ export class LoginUseCase {
     }
 
     if (!started.getValue()) {
+      this.logFailure(email, 'session_conflict', user.id ?? undefined);
       return Result.fail(
         ApplicationError.unauthorized(
           'La sesión cambió durante el inicio de sesión, inténtalo de nuevo',
@@ -165,9 +191,35 @@ export class LoginUseCase {
       );
     }
 
+    // Después de confirmar la sesión en BD: un CAS perdido no llega aquí.
+    this._logger.info('auth.login.succeeded', {
+      userId: user.id,
+      // La sesión anterior seguía viva y este login la cerró (otro dispositivo
+      // queda fuera). Útil para explicar "me sacaron de la sesión".
+      replacedActiveSession: user.hasValidRefreshToken(),
+    });
+
     return Result.ok(
       UserMapper.toLoginResponseDTO(sessionUser, accessToken, refreshToken),
     );
+  }
+
+  /**
+   * `auth.login.failed` (warn). Nunca el correo ni la contraseña: el intento se
+   * identifica con una huella HMAC del correo normalizado (ver
+   * login-fingerprint.ts). `userId` solo cuando la cuenta existe (no en
+   * unknown_user), para detectar ataques dirigidos a una cuenta concreta.
+   */
+  private logFailure(
+    email: string,
+    reason: LoginFailureReason,
+    userId?: string,
+  ): void {
+    this._logger.warn('auth.login.failed', {
+      reason,
+      loginFingerprint: loginFingerprint(email, this._fingerprintKey),
+      ...(userId !== undefined ? { userId } : {}),
+    });
   }
 
   private async getDummyHash(): Promise<string> {

@@ -387,6 +387,25 @@ describe('RefreshTokenUseCase', () => {
       expect(entry.error).toBe(failure);
     });
 
+    it('reutilización con tokenVersion en el tope del INT (no se puede revocar) → reuse_detected con sessionsRevoked = false y el error', async () => {
+      const max = 2_147_483_647;
+      const atMax = tokens.issueRefresh({
+        sub: USER_ID,
+        name: 'Ana Pérez',
+        tokenVersion: max,
+      });
+      repo.row!.tokenVersion = max;
+      repo.row!.hashedRefreshToken = sha256('otro-refresh-vigente');
+
+      const replay = await useCase.execute({ refreshToken: atMax });
+
+      expect(replay.isFailure()).toBe(true);
+      expect(logger.events()).toEqual(['auth.refresh.reuse_detected']);
+      const entry = logger.find('auth.refresh.reuse_detected')!;
+      expect(entry.data).toEqual({ userId: USER_ID, sessionsRevoked: false });
+      expect(entry.error).toBeDefined();
+    });
+
     it('fallo de BD al leer el usuario → sin eventos auth.refresh.* (el 5xx lo registra el filtro)', async () => {
       repo.findById = async () =>
         Result.fail(RepositoryError.unavailable('BD caída'));
