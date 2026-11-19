@@ -1,5 +1,6 @@
 import { CreateAdjustmentInventoryMovementSchema } from 'src/api/dtos/inventory-movement/create-inventory-movement.request';
 import { InventoryErrorCode } from 'src/application/errors/inventory-error-codes';
+import { FakeAppLogger } from 'src/application/shared/testing/fake-app-logger';
 import {
   UnitOfWork,
   UnitOfWorkRepositories,
@@ -126,8 +127,11 @@ function setup(stock: number | null) {
     userRepository,
   } as unknown as UnitOfWorkRepositories);
 
+  const logger = new FakeAppLogger();
+
   return {
-    useCase: new CreateAdjustmentInventoryMovementUseCase(unitOfWork),
+    useCase: new CreateAdjustmentInventoryMovementUseCase(unitOfWork, logger),
+    logger,
     productRepository,
     inventoryMovementRepository,
   };
@@ -262,6 +266,111 @@ describe('CreateAdjustmentInventoryMovementUseCase', () => {
     expect(productRepository.decreaseStock).not.toHaveBeenCalled();
     expect(productRepository.increaseStock).not.toHaveBeenCalled();
     expect(inventoryMovementRepository.create).not.toHaveBeenCalled();
+  });
+});
+
+describe('CreateAdjustmentInventoryMovementUseCase (logs)', () => {
+  it('ajuste al alza: info inventory.adjustment.registered con delta, stock leído y objetivo', async () => {
+    const { useCase, logger } = setup(20);
+
+    await useCase.execute(USER_ID, { productId: PRODUCT_ID, targetStock: 25 });
+
+    expect(logger.entries).toEqual([
+      {
+        level: 'info',
+        event: 'inventory.adjustment.registered',
+        data: {
+          movementId: MOVEMENT_ID,
+          productId: PRODUCT_ID,
+          delta: 5,
+          observedStock: 20,
+          targetStock: 25,
+        },
+        error: undefined,
+      },
+    ]);
+  });
+
+  it('ajuste a la baja (merma): también info, con delta negativo', async () => {
+    const { useCase, logger } = setup(10);
+
+    await useCase.execute(USER_ID, { productId: PRODUCT_ID, targetStock: 8 });
+
+    expect(logger.entries).toEqual([
+      {
+        level: 'info',
+        event: 'inventory.adjustment.registered',
+        data: {
+          movementId: MOVEMENT_ID,
+          productId: PRODUCT_ID,
+          delta: -2,
+          observedStock: 10,
+          targetStock: 8,
+        },
+        error: undefined,
+      },
+    ]);
+  });
+
+  it('objetivo igual al stock (400): no registra nada', async () => {
+    const { useCase, logger } = setup(20);
+
+    await useCase.execute(USER_ID, { productId: PRODUCT_ID, targetStock: 20 });
+
+    expect(logger.entries).toEqual([]);
+  });
+
+  it('producto inexistente (404): no registra nada', async () => {
+    const { useCase, logger } = setup(null);
+
+    await useCase.execute(USER_ID, { productId: PRODUCT_ID, targetStock: 8 });
+
+    expect(logger.entries).toEqual([]);
+  });
+
+  it('stock insuficiente por concurrencia: warn inventory.adjustment.rejected y sin registered', async () => {
+    const { useCase, logger, productRepository } = setup(50);
+    productRepository.decreaseStock.mockResolvedValueOnce(
+      Result.fail(RepositoryError.insufficientStock()),
+    );
+
+    await useCase.execute(USER_ID, { productId: PRODUCT_ID, targetStock: 20 });
+
+    expect(logger.entries).toEqual([
+      {
+        level: 'warn',
+        event: 'inventory.adjustment.rejected',
+        data: {
+          productId: PRODUCT_ID,
+          targetStock: 20,
+          code: InventoryErrorCode.INSUFFICIENT_STOCK,
+        },
+        error: undefined,
+      },
+    ]);
+  });
+
+  it('fallo de BD al guardar el movimiento (rollback): error inventory.adjustment.failed y sin registered', async () => {
+    const { useCase, logger, inventoryMovementRepository } = setup(20);
+    inventoryMovementRepository.create.mockResolvedValueOnce(
+      Result.fail(RepositoryError.unavailable()),
+    );
+
+    const result = await useCase.execute(USER_ID, {
+      productId: PRODUCT_ID,
+      targetStock: 25,
+    });
+
+    expect(logger.entries).toHaveLength(1);
+    const entry = logger.entries[0];
+    expect(entry.level).toBe('error');
+    expect(entry.event).toBe('inventory.adjustment.failed');
+    expect(entry.data).toEqual({
+      productId: PRODUCT_ID,
+      targetStock: 25,
+      code: result.getError().code,
+    });
+    expect(entry.error).toBe(result.getError());
   });
 });
 

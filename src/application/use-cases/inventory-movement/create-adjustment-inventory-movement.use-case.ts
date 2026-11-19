@@ -11,6 +11,7 @@ import {
 import { Result } from 'src/shared/result';
 import { CreateInventoryMovementOutput } from './dtos/create-inventory-movement.output';
 import { InventoryMovementMapper } from 'src/application/mappers/inventory-movement.mapper';
+import { AppLogger } from 'src/application/shared/app-logger';
 import { UnitOfWork } from 'src/application/shared/unit-of-work';
 import { CreateAdjustmentInventoryMovementInput } from './dtos/create-adjustment-inventory-movement.input';
 import { applyStockDelta } from './apply-stock-delta';
@@ -32,7 +33,10 @@ import { applyStockDelta } from './apply-stock-delta';
  * del movimiento. Cualquier fallo lanza y provoca rollback.
  */
 export class CreateAdjustmentInventoryMovementUseCase {
-  constructor(private readonly unitOfWork: UnitOfWork) {}
+  constructor(
+    private readonly unitOfWork: UnitOfWork,
+    private readonly logger: AppLogger,
+  ) {}
 
   async execute(
     userId: string,

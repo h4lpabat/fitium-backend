@@ -12,6 +12,7 @@ import { Result } from 'src/shared/result';
 import { CreateInInventoryMovementInput } from './dtos/create-in-inventory-movement.input';
 import { CreateInventoryMovementOutput } from './dtos/create-inventory-movement.output';
 import { InventoryMovementMapper } from 'src/application/mappers/inventory-movement.mapper';
+import { AppLogger } from 'src/application/shared/app-logger';
 import { UnitOfWork } from 'src/application/shared/unit-of-work';
 import { applyStockDelta } from './apply-stock-delta';
 
@@ -20,7 +21,10 @@ import { applyStockDelta } from './apply-stock-delta';
  * un UPDATE atómico y registra el movimiento IN en la misma transacción.
  */
 export class CreateInInventoryMovementUseCase {
-  constructor(private readonly unitOfWork: UnitOfWork) {}
+  constructor(
+    private readonly unitOfWork: UnitOfWork,
+    private readonly logger: AppLogger,
+  ) {}
 
   async execute(
     userId: string,
