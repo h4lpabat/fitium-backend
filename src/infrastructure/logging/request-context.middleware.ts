@@ -74,9 +74,9 @@ export class RequestContextMiddleware implements NestMiddleware {
     }
 
     const event = 'http.request.completed';
-    if (res.statusCode >= 500) {
-      this.logger.error(event, data);
-    } else if (res.statusCode >= 400) {
+    // 5xx también en warn: la línea error de un 5xx es `http.server_error`
+    // (filtro de excepciones), con el stack y el mismo requestId.
+    if (res.statusCode >= 400) {
       this.logger.warn(event, data);
     } else {
       this.logger.info(event, data);

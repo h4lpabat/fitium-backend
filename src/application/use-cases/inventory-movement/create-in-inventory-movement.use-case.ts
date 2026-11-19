@@ -122,15 +122,11 @@ export class CreateInInventoryMovementUseCase {
             );
 
       if (error.kind === 'INFRASTRUCTURE' || error.kind === 'INTERNAL') {
-        this.logger.error(
-          'inventory.stock_in.failed',
-          {
-            productId: input.productId,
-            quantity: input.quantity,
-            code: error.code,
-          },
-          error,
-        );
+        this.logger.warn('inventory.stock_in.failed', {
+          productId: input.productId,
+          quantity: input.quantity,
+          code: error.code,
+        });
       }
 
       return Result.fail(error);

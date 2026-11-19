@@ -180,11 +180,10 @@ export class CloseCashRegisterUseCase {
     }
 
     if (error.kind === 'INFRASTRUCTURE' || error.kind === 'INTERNAL') {
-      this.logger.error(
-        'cash_register.close.failed',
-        { cashRegisterId, code: error.code },
-        error,
-      );
+      this.logger.warn('cash_register.close.failed', {
+        cashRegisterId,
+        code: error.code,
+      });
     }
   }
 }

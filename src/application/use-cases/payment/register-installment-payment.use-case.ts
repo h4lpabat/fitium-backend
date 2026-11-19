@@ -215,11 +215,10 @@ export class RegisterInstallmentPaymentUseCase {
       // Solo fallos de infraestructura: los rechazos de negocio (sin caja,
       // venta pagada/anulada, monto excedido) ya salen en el access log.
       if (error.kind === 'INFRASTRUCTURE' || error.kind === 'INTERNAL') {
-        this.logger.error(
-          'payment.installment.failed',
-          { saleId: input.saleId, code: error.code },
-          error,
-        );
+        this.logger.warn('payment.installment.failed', {
+          saleId: input.saleId,
+          code: error.code,
+        });
       }
 
       return Result.fail(error);

@@ -180,7 +180,7 @@ export class CreateAdjustmentInventoryMovementUseCase {
     }
 
     if (error.kind === 'INFRASTRUCTURE' || error.kind === 'INTERNAL') {
-      this.logger.error('inventory.adjustment.failed', data, error);
+      this.logger.warn('inventory.adjustment.failed', data);
     }
   }
 }

@@ -107,11 +107,7 @@ export class OpenCashRegisterUseCase {
     error: ApplicationError,
   ): Result<CreateCashRegisterOutput, ApplicationError> {
     if (isServerFailure(error)) {
-      this.logger.error(
-        'cash_register.open.failed',
-        { code: error.code },
-        error,
-      );
+      this.logger.warn('cash_register.open.failed', { code: error.code });
     }
 
     return Result.fail(error);

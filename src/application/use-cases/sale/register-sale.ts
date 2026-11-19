@@ -350,17 +350,13 @@ export async function registerSale(
     // Solo fallos de infraestructura: los rechazos de negocio (caja
     // cerrada, stock, producto/plan inactivo...) ya salen en el access log.
     if (error.kind === 'INFRASTRUCTURE' || error.kind === 'INTERNAL') {
-      logger.error(
-        'sale.register.failed',
-        {
-          paymentType: command.paymentType,
-          cashRegisterId: command.cashRegisterId,
-          customerId: command.customerId,
-          itemCount: command.items.length,
-          code: error.code,
-        },
-        error,
-      );
+      logger.warn('sale.register.failed', {
+        paymentType: command.paymentType,
+        cashRegisterId: command.cashRegisterId,
+        customerId: command.customerId,
+        itemCount: command.items.length,
+        code: error.code,
+      });
     }
 
     return Result.fail(error);

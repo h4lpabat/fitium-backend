@@ -298,11 +298,7 @@ export class CancelSaleUseCase {
    */
   private logFailure(saleId: string, error: ApplicationError): void {
     if (error.kind === 'INFRASTRUCTURE' || error.kind === 'INTERNAL') {
-      this.logger.error(
-        'sale.cancel.failed',
-        { saleId, code: error.code },
-        error,
-      );
+      this.logger.warn('sale.cancel.failed', { saleId, code: error.code });
       return;
     }
     if (error.kind === 'CONFLICT' && AUDITED_REJECTIONS.has(error.code)) {
