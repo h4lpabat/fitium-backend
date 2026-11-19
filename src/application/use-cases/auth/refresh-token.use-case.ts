@@ -229,14 +229,19 @@ export class RefreshTokenUseCase {
   }
 
   /**
-   * `auth.refresh.rejected` (warn) para rechazos con relevancia de seguridad
-   * de un refresh con firma válida. El refresh es una ruta pública: el logger
-   * no tiene userId en el contexto, por eso va en `data` (el `sub` del token).
-   * No se registran JWT mal formados/caducados (ruido; el 401 ya consta en el
-   * log de acceso).
+   * `auth.refresh.rejected` para rechazos de un refresh con firma válida. El
+   * refresh es una ruta pública: el logger no tiene userId en el contexto, por
+   * eso va en `data` (el `sub` del token). No se registran JWT mal
+   * formados/caducados (ruido; el 401 ya consta en el log de acceso).
+   *
+   * Nivel: `session_revoked` va en info porque es el flujo normal de la sesión
+   * única (otro login, un logout o un cambio de contraseña reemplazó la
+   * sesión y el dispositivo anterior intenta renovar); el resto, en warn
+   * (señales de seguridad). `reuse_detected` tiene su propio evento en warn.
    */
   private logRejected(userId: string, reason: RefreshRejectionReason): void {
-    logSafely(this._logger, 'warn', 'auth.refresh.rejected', () => ({
+    const level = reason === 'session_revoked' ? 'info' : 'warn';
+    logSafely(this._logger, level, 'auth.refresh.rejected', () => ({
       userId,
       reason,
     }));

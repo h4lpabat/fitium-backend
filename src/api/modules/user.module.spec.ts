@@ -134,7 +134,10 @@ describe('UserModule: clave de huellas de login', () => {
     expect(key).toBe('clave-dedicada-de-huellas');
   });
 
-  it.each([['vacía', ''], ['solo espacios', '   ']])(
+  it.each([
+    ['vacía', ''],
+    ['solo espacios', '   '],
+  ])(
     'LOG_FINGERPRINT_KEY %s → se deriva de JWT_ACCESS_SECRET',
     async (_label, value) => {
       const key = await fingerprintKeyWith({
