@@ -426,6 +426,20 @@ describe('RegisterInstallmentPaymentUseCase', () => {
 });
 
 describe('RegisterInstallmentPaymentUseCase: logs', () => {
+  it('logger roto tras el commit: la operación igual responde éxito (sin 500 ni reintento duplicado)', async () => {
+    const { useCase, logger } = setup();
+    logger.breakWith(new Error('logger roto'));
+
+    const result = await useCase.execute(USER_ID, {
+      saleId: SALE_ID,
+      amount: 20_000,
+      method: PaymentMethodEnum.TRANSFER,
+    });
+
+    expect(result.isSuccess()).toBe(true);
+    expect(logger.events()).toEqual(['payment.installment.registered']);
+  });
+
   it('abono parcial: un solo payment.installment.registered (info) DESPUÉS de confirmar, con las claves exactas', async () => {
     const { useCase, logger } = setup();
 

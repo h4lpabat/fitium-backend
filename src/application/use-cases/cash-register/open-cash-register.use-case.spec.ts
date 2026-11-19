@@ -97,6 +97,18 @@ describe('OpenCashRegisterUseCase', () => {
   });
 
   describe('logs', () => {
+    it('logger roto tras el commit: la operación igual responde éxito (sin 500 ni reintento duplicado)', async () => {
+      const { delegate, logger, useCase } = setup();
+      delegate.findFirst.mockResolvedValue(null);
+      delegate.create.mockResolvedValue(openRecord());
+      logger.breakWith(new Error('logger roto'));
+
+      const result = await useCase.execute(USER_ID, { initialAmount: 50_000 });
+
+      expect(result.isSuccess()).toBe(true);
+      expect(logger.events()).toEqual(['cash_register.opened']);
+    });
+
     it('apertura correcta: info cash_register.opened con id y monto inicial', async () => {
       const { delegate, logger, useCase } = setup();
       delegate.findFirst.mockResolvedValue(null);

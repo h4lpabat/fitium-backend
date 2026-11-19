@@ -523,6 +523,20 @@ describe('CreateInstallmentsSaleUseCase', () => {
 });
 
 describe('Logs de registro de venta', () => {
+  it('logger roto tras el commit: la operación igual responde éxito (sin 500 ni reintento duplicado)', async () => {
+    const { cash, logger } = setup();
+    logger.breakWith(new Error('logger roto'));
+
+    const result = await cash.execute(USER_ID, {
+      cashRegisterId: CASH_ID,
+      items: [{ productId: P1, quantity: 1 }],
+      paymentMethod: 'CASH',
+    });
+
+    expect(result.isSuccess()).toBe(true);
+    expect(logger.events()).toEqual(['sale.registered']);
+  });
+
   it('contado: un solo sale.registered (info) DESPUÉS de confirmar, con las claves exactas', async () => {
     const { cash, logger } = setup();
 

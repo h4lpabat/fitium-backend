@@ -223,6 +223,15 @@ describe('LoginUseCase', () => {
       ).toThrow();
     });
 
+    it('logger roto tras confirmar la sesión: el login igual responde éxito', async () => {
+      logger.breakWith(new Error('logger roto'));
+
+      const result = await useCase.execute(credentials);
+
+      expect(result.isSuccess()).toBe(true);
+      expect(logger.events()).toEqual(['auth.login.succeeded']);
+    });
+
     it('login correcto → info auth.login.succeeded con userId y si reemplazó una sesión activa', async () => {
       const result = await useCase.execute(credentials);
 

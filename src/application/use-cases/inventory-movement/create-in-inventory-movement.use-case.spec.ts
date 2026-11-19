@@ -148,6 +148,19 @@ describe('CreateInInventoryMovementUseCase', () => {
 });
 
 describe('CreateInInventoryMovementUseCase (logs)', () => {
+  it('logger roto tras el commit: la operación igual responde éxito (sin 500 ni reintento duplicado)', async () => {
+    const { useCase, logger } = setup();
+    logger.breakWith(new Error('logger roto'));
+
+    const result = await useCase.execute(USER_ID, {
+      productId: PRODUCT_ID,
+      quantity: 5,
+    });
+
+    expect(result.isSuccess()).toBe(true);
+    expect(logger.events()).toEqual(['inventory.stock_in.registered']);
+  });
+
   it('entrada registrada: info inventory.stock_in.registered con stock leído y esperado', async () => {
     const { useCase, logger } = setup();
 

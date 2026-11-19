@@ -6,6 +6,14 @@ describe('FakeAppLogger', () => {
     expect(new FakeAppLogger()).toBeInstanceOf(AppLogger);
   });
 
+  it('breakWith: registra la entrada y después lanza', () => {
+    const logger = new FakeAppLogger();
+    logger.breakWith(new Error('roto'));
+
+    expect(() => logger.info('x', { a: 1 })).toThrow('roto');
+    expect(logger.events()).toEqual(['x']);
+  });
+
   it('registra nivel, evento, datos y error en orden', () => {
     const logger = new FakeAppLogger();
     const boom = new Error('boom');

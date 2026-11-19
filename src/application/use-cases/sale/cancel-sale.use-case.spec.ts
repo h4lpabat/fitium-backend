@@ -911,6 +911,18 @@ describe('CancelSaleUseCase: logs', () => {
     });
   };
 
+  it('logger roto tras el commit: la operación igual responde éxito (sin 500 ni reintento duplicado)', async () => {
+    const { useCase, logger } = setup();
+    logger.breakWith(new Error('logger roto'));
+
+    const result = await useCase.execute(CANCELLER_ID, SALE_ID, {
+      reason: REASON,
+    });
+
+    expect(result.isSuccess()).toBe(true);
+    expect(logger.events()).toEqual(['sale.cancelled']);
+  });
+
   it('éxito: un solo sale.cancelled (info) con las claves exactas; el motivo (texto libre) solo como longitud', async () => {
     const { useCase, logger } = setup();
 

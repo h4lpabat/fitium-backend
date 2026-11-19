@@ -52,6 +52,15 @@ describe('RegisterAdminUseCase: auditoría (logs)', () => {
     useCase = new RegisterAdminUseCase(repo, hasher, logger);
   });
 
+  it('logger roto tras crear el usuario: el registro igual responde éxito', async () => {
+    logger.breakWith(new Error('logger roto'));
+
+    const result = await useCase.execute(input);
+
+    expect(result.isSuccess()).toBe(true);
+    expect(logger.events()).toEqual(['user.admin.registered']);
+  });
+
   it('registro correcto → info user.admin.registered solo con el id del nuevo usuario', async () => {
     const result = await useCase.execute(input);
 

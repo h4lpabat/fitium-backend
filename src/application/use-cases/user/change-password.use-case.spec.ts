@@ -62,6 +62,18 @@ describe('ChangePasswordUseCase', () => {
       }
     }
 
+    it('logger roto tras guardar la contraseña: el cambio igual responde éxito', async () => {
+      logger.breakWith(new Error('logger roto'));
+
+      const result = await useCase.execute(USER_ID, {
+        currentPassword: CURRENT,
+        newPassword: NEW,
+      });
+
+      expect(result.isSuccess()).toBe(true);
+      expect(logger.events()).toEqual(['user.password.changed']);
+    });
+
     it('cambio correcto → info user.password.changed con targetUserId y changedBy = self', async () => {
       const result = await useCase.execute(USER_ID, {
         currentPassword: CURRENT,

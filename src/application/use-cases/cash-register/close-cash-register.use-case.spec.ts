@@ -216,6 +216,18 @@ describe('CloseCashRegisterUseCase', () => {
   });
 
   describe('logs', () => {
+    it('logger roto tras el commit: la operación igual responde éxito (sin 500 ni reintento duplicado)', async () => {
+      const { useCase, logger } = setup({ cashSum: 250_000 });
+      logger.breakWith(new Error('logger roto'));
+
+      const result = await useCase.execute(CASH_ID, CLOSER_ID, {
+        countedAmount: 340_000,
+      });
+
+      expect(result.isSuccess()).toBe(true);
+      expect(logger.events()).toEqual(['cash_register.closed']);
+    });
+
     it('cierre con faltante: warn cash_register.closed con el arqueo completo', async () => {
       const { useCase, logger } = setup({ cashSum: 250_000 });
 

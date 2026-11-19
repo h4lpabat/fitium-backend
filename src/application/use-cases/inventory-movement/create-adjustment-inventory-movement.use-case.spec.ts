@@ -270,6 +270,19 @@ describe('CreateAdjustmentInventoryMovementUseCase', () => {
 });
 
 describe('CreateAdjustmentInventoryMovementUseCase (logs)', () => {
+  it('logger roto tras el commit: la operación igual responde éxito (sin 500 ni reintento duplicado)', async () => {
+    const { useCase, logger } = setup(20);
+    logger.breakWith(new Error('logger roto'));
+
+    const result = await useCase.execute(USER_ID, {
+      productId: PRODUCT_ID,
+      targetStock: 25,
+    });
+
+    expect(result.isSuccess()).toBe(true);
+    expect(logger.events()).toEqual(['inventory.adjustment.registered']);
+  });
+
   it('ajuste al alza: info inventory.adjustment.registered con delta, stock leído y objetivo', async () => {
     const { useCase, logger } = setup(20);
 

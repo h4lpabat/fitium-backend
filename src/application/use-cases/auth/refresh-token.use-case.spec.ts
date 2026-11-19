@@ -237,6 +237,15 @@ describe('RefreshTokenUseCase', () => {
       }
     }
 
+    it('logger roto tras rotar la sesión: el refresh igual responde éxito', async () => {
+      logger.breakWith(new Error('logger roto'));
+
+      const result = await useCase.execute({ refreshToken: currentRefresh });
+
+      expect(result.isSuccess()).toBe(true);
+      expect(logger.events()).toEqual(['auth.refresh.succeeded']);
+    });
+
     it('refresh correcto → debug auth.refresh.succeeded con userId (y nada más)', async () => {
       const result = await useCase.execute({ refreshToken: currentRefresh });
 
