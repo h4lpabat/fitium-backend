@@ -1,3 +1,4 @@
+import { FakeAppLogger } from 'src/application/shared/testing/fake-app-logger';
 import { toHttp } from 'src/api/interceptors/to-http.testspec';
 import { ApplicationError } from 'src/application/errors/application.error';
 import { InventoryErrorCode } from 'src/application/errors/inventory-error-codes';
@@ -109,7 +110,10 @@ describe('PrismaUnitOfWork: clasificación de errores (I-10)', () => {
 
   it('P2028 a través de un caso de uso → 503 (no 500 *_FAILED)', async () => {
     const { unitOfWork } = setup({ transactionRejects: transactionTimeout() });
-    const useCase = new CreateInInventoryMovementUseCase(unitOfWork);
+    const useCase = new CreateInInventoryMovementUseCase(
+      unitOfWork,
+      new FakeAppLogger(),
+    );
 
     const result = await useCase.execute(USER_ID, {
       productId: PRODUCT_ID,
@@ -137,7 +141,10 @@ describe('PrismaUnitOfWork: clasificación de errores (I-10)', () => {
 
   it('el caso de uso conserva el 404 lanzado para hacer rollback', async () => {
     const { unitOfWork } = setup();
-    const useCase = new CreateInInventoryMovementUseCase(unitOfWork);
+    const useCase = new CreateInInventoryMovementUseCase(
+      unitOfWork,
+      new FakeAppLogger(),
+    );
 
     const result = await useCase.execute(USER_ID, {
       productId: PRODUCT_ID,
