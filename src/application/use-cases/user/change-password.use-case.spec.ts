@@ -1,6 +1,9 @@
 import { createHash } from 'node:crypto';
 import { AuthErrorCode } from 'src/application/errors/error-codes';
+import { FakeAppLogger } from 'src/application/shared/testing/fake-app-logger';
+import { RepositoryError } from 'src/domain/errors/repository.error';
 import { PasswordHasher } from 'src/domain/services/password-hasher.service';
+import { Result } from 'src/shared/result';
 import {
   InMemoryUserRepository,
   USER_ID,
@@ -33,6 +36,7 @@ describe('ChangePasswordUseCase', () => {
   let repo: InMemoryUserRepository;
   let hasher: FakePasswordHasher;
   let useCase: ChangePasswordUseCase;
+  let logger: FakeAppLogger;
   const originalRefreshHash = sha256('refresh-original');
 
   beforeEach(() => {
@@ -45,7 +49,120 @@ describe('ChangePasswordUseCase', () => {
         refreshTokenExpiresAt: new Date(Date.now() + 7 * DAY_MS),
       }),
     );
-    useCase = new ChangePasswordUseCase(repo, hasher);
+    logger = new FakeAppLogger();
+    useCase = new ChangePasswordUseCase(repo, hasher, logger);
+  });
+
+  describe('auditoría (logs)', () => {
+    /** Ni contraseñas ni hashes en ninguna entrada. */
+    function expectNoSecrets(): void {
+      const serialized = JSON.stringify(logger.entries);
+      for (const secret of [CURRENT, NEW, 'fakehash', '$2b$']) {
+        expect(serialized).not.toContain(secret);
+      }
+    }
+
+    it('cambio correcto → info user.password.changed con targetUserId y changedBy = self', async () => {
+      const result = await useCase.execute(USER_ID, {
+        currentPassword: CURRENT,
+        newPassword: NEW,
+      });
+
+      expect(result.isSuccess()).toBe(true);
+      expect(logger.events()).toEqual(['user.password.changed']);
+      const entry = logger.find('user.password.changed')!;
+      expect(entry.level).toBe('info');
+      expect(entry.data).toEqual({ targetUserId: USER_ID, changedBy: 'self' });
+      expectNoSecrets();
+    });
+
+    it('contraseña actual incorrecta → warn user.password.change_rejected bad_current_password', async () => {
+      const result = await useCase.execute(USER_ID, {
+        currentPassword: 'Incorrecta1!',
+        newPassword: NEW,
+      });
+
+      expect(result.isFailure()).toBe(true);
+      expect(logger.events()).toEqual(['user.password.change_rejected']);
+      const entry = logger.find('user.password.change_rejected')!;
+      expect(entry.level).toBe('warn');
+      expect(entry.data).toEqual({
+        targetUserId: USER_ID,
+        reason: 'bad_current_password',
+      });
+      expectNoSecrets();
+      expect(JSON.stringify(logger.entries)).not.toContain('Incorrecta1!');
+    });
+
+    it('otro cambio ganó la carrera → warn user.password.change_rejected concurrent_change y sin changed', async () => {
+      hasher.duringHash = async () => {
+        await repo.changePasswordAndRevokeSessions(
+          USER_ID,
+          `$2b$10$fakehash:${CURRENT}`,
+          '$2b$10$fakehash:OtraClave789!',
+        );
+      };
+
+      const result = await useCase.execute(USER_ID, {
+        currentPassword: CURRENT,
+        newPassword: NEW,
+      });
+
+      expect(result.isFailure()).toBe(true);
+      expect(logger.events()).toEqual(['user.password.change_rejected']);
+      expect(logger.find('user.password.change_rejected')!.data).toEqual({
+        targetUserId: USER_ID,
+        reason: 'concurrent_change',
+      });
+    });
+
+    it.each([
+      [
+        'nueva igual a la actual (validación)',
+        () => ({ currentPassword: CURRENT, newPassword: CURRENT }),
+        () => undefined,
+      ],
+      [
+        'nueva contraseña débil (validación)',
+        () => ({ currentPassword: CURRENT, newPassword: 'corta' }),
+        () => undefined,
+      ],
+      [
+        'fallo de BD al guardar',
+        () => ({ currentPassword: CURRENT, newPassword: NEW }),
+        () => {
+          repo.changePasswordAndRevokeSessions = async () =>
+            Result.fail(RepositoryError.unavailable('BD caída'));
+        },
+      ],
+      [
+        'fallo de bcrypt',
+        () => ({ currentPassword: CURRENT, newPassword: NEW }),
+        () => {
+          hasher.compare = async () => {
+            throw new Error('bcrypt caído');
+          };
+        },
+      ],
+    ])('%s → sin eventos', async (_label, input, arrange) => {
+      arrange();
+
+      const result = await useCase.execute(USER_ID, input());
+
+      expect(result.isFailure()).toBe(true);
+      expect(logger.entries).toEqual([]);
+    });
+
+    it('usuario inexistente → sin eventos', async () => {
+      const result = await new ChangePasswordUseCase(
+        new InMemoryUserRepository(null),
+        hasher,
+        logger,
+      ).execute(USER_ID, { currentPassword: CURRENT, newPassword: NEW });
+
+      expect(result.isFailure()).toBe(true);
+      expect(logger.entries).toEqual([]);
+    });
   });
 
   it('guarda la nueva contraseña y revoca todas las sesiones en una sola operación', async () => {

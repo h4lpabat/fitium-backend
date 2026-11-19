@@ -47,6 +47,9 @@ import { deriveLoginFingerprintKey } from 'src/application/use-cases/auth/login-
 import { LoginUseCase } from 'src/application/use-cases/auth/login.use-case';
 import { LogoutUseCase } from 'src/application/use-cases/auth/logout.use-case';
 import { RefreshTokenUseCase } from 'src/application/use-cases/auth/refresh-token.use-case';
+import { RegisterAdminUseCase } from 'src/application/use-cases/auth/register-admin.use-case';
+import { ChangePasswordUseCase } from 'src/application/use-cases/user/change-password.use-case';
+import { ChangeUserStatusUseCase } from 'src/application/use-cases/user/change-user-status.use-case';
 import { LoggingModule } from 'src/infrastructure/logging/logging.module';
 import { PrismaService } from 'src/prisma/prisma.service';
 import { UserModule } from './user.module';
@@ -81,6 +84,9 @@ describe('UserModule (DI)', () => {
     [LoginUseCase, '_logger'],
     [LogoutUseCase, 'logger'],
     [RefreshTokenUseCase, '_logger'],
+    [RegisterAdminUseCase, '_logger'],
+    [ChangePasswordUseCase, '_logger'],
+    [ChangeUserStatusUseCase, 'logger'],
   ] as const)('%p recibe el AppLogger global', (useCase, field) => {
     const instance = moduleRef.get(useCase);
 

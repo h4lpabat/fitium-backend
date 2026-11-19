@@ -17,8 +17,11 @@ import {
   USER_ID,
   makeRow,
 } from 'src/application/use-cases/auth/testing/auth-fakes-spec';
+import { RepositoryError } from 'src/domain/errors/repository.error';
+import { DeactivateUserOutcome } from 'src/domain/repositories/user.repository';
 import { PasswordHasher } from 'src/domain/services/password-hasher.service';
 import { PrismaUserRepository } from 'src/infrastructure/persistence/prisma/prisma-user.repository';
+import { Result } from 'src/shared/result';
 import { ChangeUserStatusUseCase } from './change-user-status.use-case';
 
 /** USER_ID es el usuario objetivo; ADMIN_ID el que hace la petición. */
@@ -51,7 +54,8 @@ function setup(
 ) {
   const tokens = new FakeTokenService();
   const repo = new InMemoryUserRepository(target, admin ? [admin] : []);
-  const useCase = new ChangeUserStatusUseCase(repo);
+  const logger = new FakeAppLogger();
+  const useCase = new ChangeUserStatusUseCase(repo, logger);
   const login = new LoginUseCase(
     repo,
     new AcceptingHasher(),
@@ -71,7 +75,17 @@ function setup(
   const activate = (targetUserId = USER_ID, actorUserId = ADMIN_ID) =>
     useCase.execute({ targetUserId, actorUserId, isActive: true });
 
-  return { tokens, repo, useCase, login, refresh, guard, deactivate, activate };
+  return {
+    tokens,
+    repo,
+    logger,
+    useCase,
+    login,
+    refresh,
+    guard,
+    deactivate,
+    activate,
+  };
 }
 
 async function rejectionOf(
@@ -433,6 +447,134 @@ describe('ChangeUserStatusUseCase', () => {
       expect(session.refreshToken).toBeDefined();
       expect(rotated.getValue()).toBe(false);
       expect(repo.row!.hashedRefreshToken).toBe(storedHash);
+    });
+  });
+
+  describe('auditoría (logs)', () => {
+    it('desactivar → info user.status.changed active → inactive con el id canónico', async () => {
+      const { logger, deactivate } = setup();
+
+      const result = await deactivate(USER_ID.toUpperCase());
+
+      expect(result.isSuccess()).toBe(true);
+      expect(logger.events()).toEqual(['user.status.changed']);
+      const entry = logger.find('user.status.changed')!;
+      expect(entry.level).toBe('info');
+      expect(entry.data).toEqual({
+        targetUserId: USER_ID,
+        from: 'active',
+        to: 'inactive',
+      });
+    });
+
+    it('activar → info user.status.changed inactive → active', async () => {
+      const { logger, activate } = setup(makeRow({ isActive: false }));
+
+      const result = await activate();
+
+      expect(result.isSuccess()).toBe(true);
+      expect(logger.events()).toEqual(['user.status.changed']);
+      expect(logger.find('user.status.changed')!.data).toEqual({
+        targetUserId: USER_ID,
+        from: 'inactive',
+        to: 'active',
+      });
+    });
+
+    it.each([
+      [
+        'auto-desactivación (chequeo previo)',
+        'self_deactivation',
+        async (s: ReturnType<typeof setup>) => s.deactivate(USER_ID, USER_ID),
+      ],
+      [
+        'auto-desactivación (detectada por el repositorio)',
+        'self_deactivation',
+        async (s: ReturnType<typeof setup>) => {
+          s.repo.deactivateAndRevokeSessions = async () =>
+            Result.ok<DeactivateUserOutcome, RepositoryError>('SELF');
+          return s.deactivate();
+        },
+      ],
+      [
+        'último usuario activo',
+        'last_active_user',
+        async (s: ReturnType<typeof setup>) => {
+          s.repo.others[0].isActive = false;
+          return s.deactivate();
+        },
+      ],
+      [
+        'actor desactivado en paralelo',
+        'actor_inactive',
+        async (s: ReturnType<typeof setup>) => {
+          s.repo.deactivateAndRevokeSessions = async () =>
+            Result.ok<DeactivateUserOutcome, RepositoryError>(
+              'ACTOR_INACTIVE',
+            );
+          return s.deactivate();
+        },
+      ],
+    ])(
+      '%s → warn user.status.change_rejected (%s) y sin user.status.changed',
+      async (_label, reason, act) => {
+        const s = setup();
+
+        const result = await act(s);
+
+        expect(result.isFailure()).toBe(true);
+        expect(s.logger.events()).toEqual(['user.status.change_rejected']);
+        const entry = s.logger.find('user.status.change_rejected')!;
+        expect(entry.level).toBe('warn');
+        expect(entry.data).toEqual({ targetUserId: USER_ID, reason });
+      },
+    );
+
+    it.each([
+      [
+        'usuario inexistente',
+        async (s: ReturnType<typeof setup>) => s.deactivate(MISSING_ID),
+      ],
+      [
+        'ya inactivo',
+        async (s: ReturnType<typeof setup>) => {
+          s.repo.row!.isActive = false;
+          return s.deactivate();
+        },
+      ],
+      ['ya activo', async (s: ReturnType<typeof setup>) => s.activate()],
+      [
+        'activación concurrente que pierde la carrera',
+        async (s: ReturnType<typeof setup>) => {
+          s.repo.row!.isActive = false;
+          s.repo.activateAndRevokeSessions = async () => Result.ok(false);
+          return s.activate();
+        },
+      ],
+      [
+        'fallo de BD al desactivar',
+        async (s: ReturnType<typeof setup>) => {
+          s.repo.deactivateAndRevokeSessions = async () =>
+            Result.fail(RepositoryError.unavailable('BD caída'));
+          return s.deactivate();
+        },
+      ],
+      [
+        'fallo de BD al activar',
+        async (s: ReturnType<typeof setup>) => {
+          s.repo.row!.isActive = false;
+          s.repo.activateAndRevokeSessions = async () =>
+            Result.fail(RepositoryError.unavailable('BD caída'));
+          return s.activate();
+        },
+      ],
+    ])('%s → sin eventos', async (_label, act) => {
+      const s = setup();
+
+      const result = await act(s);
+
+      expect(result.isFailure()).toBe(true);
+      expect(s.logger.entries).toEqual([]);
     });
   });
 });
