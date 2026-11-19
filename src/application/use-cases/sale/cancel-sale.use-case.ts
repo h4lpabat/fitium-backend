@@ -5,6 +5,7 @@ import {
   fromRepositoryError,
 } from 'src/application/errors/error.mapper';
 import { SaleErrorCode } from 'src/application/errors/sale-error-codes';
+import { AppLogger, LogData } from 'src/application/shared/app-logger';
 import {
   UnitOfWork,
   UnitOfWorkRepositories,
@@ -13,7 +14,7 @@ import {
   InventoryMovement,
   InventoryMovementTypeEnum,
 } from 'src/domain/entities/inventory-movement.entity';
-import { Sale } from 'src/domain/entities/sale.entity';
+import { Sale, SaleStatusEnum } from 'src/domain/entities/sale.entity';
 import { MembershipStatusEnum } from 'src/domain/enums/membership-status.enum';
 import { DomainError } from 'src/domain/errors/domain.error';
 import { bogotaToday } from 'src/shared/bogota-date';
@@ -71,6 +72,7 @@ import { loadSaleDetail } from './load-sale-detail';
 export class CancelSaleUseCase {
   constructor(
     private readonly unitOfWork: UnitOfWork,
+    private readonly logger: AppLogger,
     private readonly clock: () => Date = () => new Date(),
   ) {}
 
@@ -227,26 +229,116 @@ export class CancelSaleUseCase {
         throw fromRepositoryError(updated.getError());
       }
 
-      return loadSaleDetail(repos, updated.getValue(), today, items);
+      const detail = await loadSaleDetail(
+        repos,
+        updated.getValue(),
+        today,
+        items,
+      );
+      const audit: CancellationAudit = {
+        previousStatus: sale.status,
+        restoredStockLineCount: productLines.length,
+        restoredStockUnits: productLines.reduce(
+          (sum, line) => sum + line.quantity,
+          0,
+        ),
+        cancelledMembershipCount: membershipsResult.getValue(),
+      };
+      return { detail, audit };
     });
 
     if (transactionResult.isFailure()) {
-      const error = transactionResult.getError();
-
-      return Result.fail(
-        error instanceof ApplicationError
-          ? error
+      const raw = transactionResult.getError();
+      const error =
+        raw instanceof ApplicationError
+          ? raw
           : ApplicationError.internal(
               'No se pudo anular la venta',
               SaleErrorCode.CANCEL_FAILED,
-              error,
-            ),
-      );
+              raw,
+            );
+      this.logFailure(saleId, error);
+
+      return Result.fail(error);
     }
 
-    return Result.ok(transactionResult.getValue());
+    // Después del commit: un rollback nunca registra "venta anulada".
+    const { detail, audit } = transactionResult.getValue();
+    this.logger.info('sale.cancelled', {
+      saleId: detail.id,
+      previousStatus: audit.previousStatus,
+      paymentType: detail.paymentType,
+      total: detail.total,
+      // Abonos de la venta: todos están en su caja (sigue abierta) y dejan de
+      // contar en el efectivo esperado y el cierre al quedar CANCELLED.
+      reversedAmount: detail.payments.reduce(
+        (sum, payment) => sum + payment.amount,
+        0,
+      ),
+      pendingBalance: detail.pendingBalance,
+      cashRegisterId: detail.cashRegisterId,
+      customerId: detail.customerId,
+      restoredStockLineCount: audit.restoredStockLineCount,
+      restoredStockUnits: audit.restoredStockUnits,
+      cancelledMembershipCount: audit.cancelledMembershipCount,
+      // El motivo es texto libre (puede traer datos personales): solo su
+      // longitud. El texto completo queda en la venta (GET /sales/:id).
+      reasonLength: Array.from(detail.cancellationReason ?? '').length,
+    });
+
+    return Result.ok(detail);
+  }
+
+  /**
+   * - Conflictos de negocio relevantes para auditoría -> warn
+   *   `sale.cancel.rejected` (intentos de anular algo que no se puede).
+   * - Fallos de infraestructura / inesperados -> error `sale.cancel.failed`.
+   * - El resto (404, motivo inválido, cuenta inactiva) no se registra: ya
+   *   aparece en el access log.
+   */
+  private logFailure(saleId: string, error: ApplicationError): void {
+    if (error.kind === 'INFRASTRUCTURE' || error.kind === 'INTERNAL') {
+      this.logger.error(
+        'sale.cancel.failed',
+        { saleId, code: error.code },
+        error,
+      );
+      return;
+    }
+    if (error.kind === 'CONFLICT' && AUDITED_REJECTIONS.has(error.code)) {
+      const details = (error.details ?? {}) as Record<string, unknown>;
+      const data: LogData = { saleId, code: error.code };
+      for (const key of REJECTION_DETAIL_KEYS) {
+        if (details[key] !== undefined) {
+          data[key] = details[key];
+        }
+      }
+      this.logger.warn('sale.cancel.rejected', data);
+    }
   }
 }
+
+/** Lo que solo se conoce dentro de la transacción y se registra tras el commit. */
+interface CancellationAudit {
+  previousStatus: SaleStatusEnum;
+  restoredStockLineCount: number;
+  restoredStockUnits: number;
+  cancelledMembershipCount: number;
+}
+
+/** Conflictos de anulación que interesan para auditoría/soporte. */
+const AUDITED_REJECTIONS: ReadonlySet<string> = new Set([
+  SaleErrorCode.ALREADY_CANCELLED,
+  SaleErrorCode.CASH_REGISTER_CLOSED,
+  SaleErrorCode.HAS_LATER_MEMBERSHIP,
+]);
+
+/** Ids del detalle del error que se copian al log (nunca texto libre). */
+const REJECTION_DETAIL_KEYS = [
+  'cashRegisterId',
+  'laterSaleId',
+  'laterMembershipId',
+] as const;
 
 /**
  * I1: si una membresía de esta venta que se va a cancelar (ACTIVE con

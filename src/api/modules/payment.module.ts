@@ -1,4 +1,5 @@
 import { Module } from '@nestjs/common';
+import { AppLogger } from 'src/application/shared/app-logger';
 import { UnitOfWork } from 'src/application/shared/unit-of-work';
 import { FindAllPaymentsUseCase } from 'src/application/use-cases/payment/find-all-payments.use-case';
 import { FindByIdPaymentUseCase } from 'src/application/use-cases/payment/find-by-id-payment.use-case';
@@ -17,9 +18,9 @@ import { PaymentController } from '../controllers/payment.controller';
   providers: [
     {
       provide: RegisterInstallmentPaymentUseCase,
-      useFactory: (unitOfWork: UnitOfWork) =>
-        new RegisterInstallmentPaymentUseCase(unitOfWork),
-      inject: [UnitOfWork],
+      useFactory: (unitOfWork: UnitOfWork, logger: AppLogger) =>
+        new RegisterInstallmentPaymentUseCase(unitOfWork, logger),
+      inject: [UnitOfWork, AppLogger],
     },
     {
       provide: FindAllPaymentsUseCase,

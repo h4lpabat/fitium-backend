@@ -1,4 +1,5 @@
 import { ApplicationError } from 'src/application/errors/application.error';
+import { AppLogger } from 'src/application/shared/app-logger';
 import { UnitOfWork } from 'src/application/shared/unit-of-work';
 import {
   PaymentMethodEnum,
@@ -17,6 +18,7 @@ import { registerSale } from './register-sale';
 export class CreateCashSaleUseCase {
   constructor(
     private readonly unitOfWork: UnitOfWork,
+    private readonly logger: AppLogger,
     private readonly clock: () => Date = () => new Date(),
   ) {}
 
@@ -32,7 +34,7 @@ export class CreateCashSaleUseCase {
       );
     }
 
-    return registerSale(this.unitOfWork, {
+    return registerSale(this.unitOfWork, this.logger, {
       now: this.clock(),
       userId,
       cashRegisterId: input.cashRegisterId,
