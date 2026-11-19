@@ -12,15 +12,28 @@ import { Result } from 'src/shared/result';
 import { CreateInInventoryMovementInput } from './dtos/create-in-inventory-movement.input';
 import { CreateInventoryMovementOutput } from './dtos/create-inventory-movement.output';
 import { InventoryMovementMapper } from 'src/application/mappers/inventory-movement.mapper';
+import { AppLogger } from 'src/application/shared/app-logger';
 import { UnitOfWork } from 'src/application/shared/unit-of-work';
 import { applyStockDelta } from './apply-stock-delta';
 
 /**
  * Entrada de inventario (compra, reposición). Suma `quantity` al stock con
  * un UPDATE atómico y registra el movimiento IN en la misma transacción.
+ *
+ * Logs (después de confirmar o fallar la transacción):
+ * - `inventory.stock_in.registered` (info). `observedStock` es el stock leído
+ *   dentro de la transacción ANTES del UPDATE (sin bloqueo de fila) y
+ *   `expectedStockAfter = observedStock + quantity`: si otra operación cambió
+ *   el stock entre la lectura y el UPDATE, el stock final real puede diferir.
+ *   Por eso no se llaman `stockBefore/stockAfter`.
+ * - `inventory.stock_in.failed` (error) en fallos 5xx, con el error original.
+ * 400/404 no se registran (los cubre el log de acceso).
  */
 export class CreateInInventoryMovementUseCase {
-  constructor(private readonly unitOfWork: UnitOfWork) {}
+  constructor(
+    private readonly unitOfWork: UnitOfWork,
+    private readonly logger: AppLogger,
+  ) {}
 
   async execute(
     userId: string,
@@ -90,24 +103,49 @@ export class CreateInInventoryMovementUseCase {
           throw fromRepositoryError(saved.getError());
         }
 
-        return InventoryMovementMapper.toResponseDTO(saved.getValue());
+        return {
+          output: InventoryMovementMapper.toResponseDTO(saved.getValue()),
+          observedStock: product.stock,
+        };
       },
     );
 
     if (transactionResult.isFailure()) {
-      const error = transactionResult.getError();
-
-      return Result.fail(
-        error instanceof ApplicationError
-          ? error
+      const thrown = transactionResult.getError();
+      const error =
+        thrown instanceof ApplicationError
+          ? thrown
           : ApplicationError.internal(
               'No se pudo registrar el movimiento de inventario',
               InventoryErrorCode.MOVEMENT_CREATE_FAILED,
-              error,
-            ),
-      );
+              thrown,
+            );
+
+      if (error.kind === 'INFRASTRUCTURE' || error.kind === 'INTERNAL') {
+        this.logger.error(
+          'inventory.stock_in.failed',
+          {
+            productId: input.productId,
+            quantity: input.quantity,
+            code: error.code,
+          },
+          error,
+        );
+      }
+
+      return Result.fail(error);
     }
 
-    return Result.ok(transactionResult.getValue());
+    const { output, observedStock } = transactionResult.getValue();
+
+    this.logger.info('inventory.stock_in.registered', {
+      movementId: output.id,
+      productId: output.productId,
+      quantity: output.quantity,
+      observedStock,
+      expectedStockAfter: observedStock + output.quantity,
+    });
+
+    return Result.ok(output);
   }
 }

@@ -1,4 +1,5 @@
 import { CashRegisterErrorCode } from 'src/application/errors/cash-register-error-codes';
+import { FakeAppLogger } from 'src/application/shared/testing/fake-app-logger';
 import {
   UnitOfWork,
   UnitOfWorkRepositories,
@@ -103,10 +104,13 @@ function setup(options: { row?: Row | null; cashSum?: number } = {}) {
     }
   }
 
+  const logger = new FakeAppLogger();
+
   return {
     state,
+    logger,
     cashRegisterRepository,
-    useCase: new CloseCashRegisterUseCase(new FakeUnitOfWork()),
+    useCase: new CloseCashRegisterUseCase(new FakeUnitOfWork(), logger),
   };
 }
 
@@ -209,5 +213,140 @@ describe('CloseCashRegisterUseCase', () => {
     });
 
     expect(result.getValue().difference).toBe(-120_000);
+  });
+
+  describe('logs', () => {
+    it('cierre con faltante: warn cash_register.closed con el arqueo completo', async () => {
+      const { useCase, logger } = setup({ cashSum: 250_000 });
+
+      await useCase.execute(CASH_ID, CLOSER_ID, { countedAmount: 340_000 });
+
+      expect(logger.entries).toEqual([
+        {
+          level: 'warn',
+          event: 'cash_register.closed',
+          data: {
+            cashRegisterId: CASH_ID,
+            initialAmount: 100_000,
+            cashPaymentsTotal: 250_000,
+            expectedAmount: 350_000,
+            countedAmount: 340_000,
+            difference: -10_000,
+          },
+          error: undefined,
+        },
+      ]);
+    });
+
+    it('cierre con sobrante: también warn', async () => {
+      const { useCase, logger } = setup({ cashSum: 0 });
+
+      await useCase.execute(CASH_ID, CLOSER_ID, { countedAmount: 100_500 });
+
+      expect(logger.find('cash_register.closed')?.level).toBe('warn');
+      expect(logger.find('cash_register.closed')?.data?.difference).toBe(500);
+    });
+
+    it('cierre cuadrado (difference 0): info cash_register.closed', async () => {
+      const { useCase, logger } = setup({ cashSum: 20_000 });
+
+      await useCase.execute(CASH_ID, CLOSER_ID, { countedAmount: 120_000 });
+
+      expect(logger.entries).toEqual([
+        {
+          level: 'info',
+          event: 'cash_register.closed',
+          data: {
+            cashRegisterId: CASH_ID,
+            initialAmount: 100_000,
+            cashPaymentsTotal: 20_000,
+            expectedAmount: 120_000,
+            countedAmount: 120_000,
+            difference: 0,
+          },
+          error: undefined,
+        },
+      ]);
+    });
+
+    it('cierre doble: warn cash_register.close.rejected y un solo closed', async () => {
+      const { useCase, logger } = setup({ cashSum: 0 });
+
+      await useCase.execute(CASH_ID, CLOSER_ID, { countedAmount: 100_000 });
+      logger.clear();
+      await useCase.execute(CASH_ID, CLOSER_ID, { countedAmount: 1 });
+
+      expect(logger.entries).toEqual([
+        {
+          level: 'warn',
+          event: 'cash_register.close.rejected',
+          data: {
+            cashRegisterId: CASH_ID,
+            code: CashRegisterErrorCode.ALREADY_CLOSED,
+          },
+          error: undefined,
+        },
+      ]);
+    });
+
+    it('cierre concurrente (UPDATE condicional 0 filas): rejected y sin closed', async () => {
+      const { useCase, logger, cashRegisterRepository } = setup({ cashSum: 0 });
+      cashRegisterRepository.closeIfOpen.mockResolvedValueOnce(
+        Result.ok(false),
+      );
+
+      await useCase.execute(CASH_ID, CLOSER_ID, { countedAmount: 100_000 });
+
+      expect(logger.events()).toEqual(['cash_register.close.rejected']);
+      expect(logger.entries[0].level).toBe('warn');
+    });
+
+    it('caja inexistente (404): no registra nada', async () => {
+      const { useCase, logger } = setup({ row: null });
+
+      await useCase.execute(CASH_ID, CLOSER_ID, { countedAmount: 1 });
+
+      expect(logger.entries).toEqual([]);
+    });
+
+    it('fallo de BD en la transacción (rollback): error cash_register.close.failed y sin closed', async () => {
+      const { useCase, logger, cashRegisterRepository } = setup({ cashSum: 0 });
+      cashRegisterRepository.saveExpectedAmount.mockResolvedValueOnce(
+        Result.fail(RepositoryError.unavailable()),
+      );
+
+      const result = await useCase.execute(CASH_ID, CLOSER_ID, {
+        countedAmount: 100_000,
+      });
+
+      expect(result.getError().kind).toBe('INFRASTRUCTURE');
+      expect(logger.entries).toHaveLength(1);
+      const entry = logger.entries[0];
+      expect(entry.level).toBe('error');
+      expect(entry.event).toBe('cash_register.close.failed');
+      expect(entry.data).toEqual({
+        cashRegisterId: CASH_ID,
+        code: result.getError().code,
+      });
+      expect(entry.error).toBe(result.getError());
+    });
+
+    it('error inesperado (bug) en la transacción: error cash_register.close.failed con CLOSE_FAILED', async () => {
+      const { useCase, logger, cashRegisterRepository } = setup({ cashSum: 0 });
+      cashRegisterRepository.sumCashPayments.mockRejectedValueOnce(
+        new TypeError('x is undefined'),
+      );
+
+      const result = await useCase.execute(CASH_ID, CLOSER_ID, {
+        countedAmount: 100_000,
+      });
+
+      expect(logger.events()).toEqual(['cash_register.close.failed']);
+      expect(logger.entries[0].data).toEqual({
+        cashRegisterId: CASH_ID,
+        code: CashRegisterErrorCode.CLOSE_FAILED,
+      });
+      expect(logger.entries[0].error).toBe(result.getError());
+    });
   });
 });

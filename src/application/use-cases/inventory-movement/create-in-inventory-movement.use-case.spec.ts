@@ -1,4 +1,5 @@
 import { CreateInventoryMovementSchema } from 'src/api/dtos/inventory-movement/create-inventory-movement.request';
+import { FakeAppLogger } from 'src/application/shared/testing/fake-app-logger';
 import {
   UnitOfWork,
   UnitOfWorkRepositories,
@@ -82,21 +83,23 @@ function setup() {
     ),
   };
 
+  const logger = new FakeAppLogger();
+
   const useCase = new CreateInInventoryMovementUseCase(
     new FakeUnitOfWork({
       productRepository,
       inventoryMovementRepository,
       userRepository,
     } as unknown as UnitOfWorkRepositories),
+    logger,
   );
 
-  return { useCase, productRepository, inventoryMovementRepository };
+  return { useCase, logger, productRepository, inventoryMovementRepository };
 }
 
 describe('CreateInInventoryMovementUseCase', () => {
   it('IN de 5: increaseStock atómico (no update absoluto) y movimiento IN +5', async () => {
-    const { useCase, productRepository, inventoryMovementRepository } =
-      setup();
+    const { useCase, productRepository, inventoryMovementRepository } = setup();
 
     const result = await useCase.execute(USER_ID, {
       productId: PRODUCT_ID,
@@ -113,8 +116,7 @@ describe('CreateInInventoryMovementUseCase', () => {
   });
 
   it('si increaseStock devuelve NOT_FOUND -> NOT_FOUND y sin movimiento', async () => {
-    const { useCase, productRepository, inventoryMovementRepository } =
-      setup();
+    const { useCase, productRepository, inventoryMovementRepository } = setup();
     productRepository.increaseStock.mockResolvedValueOnce(
       Result.fail(RepositoryError.notFound()),
     );
@@ -142,6 +144,63 @@ describe('CreateInInventoryMovementUseCase', () => {
 
     expect(result.isFailure()).toBe(true);
     expect(result.getError().kind).toBe('INFRASTRUCTURE');
+  });
+});
+
+describe('CreateInInventoryMovementUseCase (logs)', () => {
+  it('entrada registrada: info inventory.stock_in.registered con stock leído y esperado', async () => {
+    const { useCase, logger } = setup();
+
+    await useCase.execute(USER_ID, { productId: PRODUCT_ID, quantity: 5 });
+
+    expect(logger.entries).toEqual([
+      {
+        level: 'info',
+        event: 'inventory.stock_in.registered',
+        data: {
+          movementId: MOVEMENT_ID,
+          productId: PRODUCT_ID,
+          quantity: 5,
+          observedStock: 10,
+          expectedStockAfter: 15,
+        },
+        error: undefined,
+      },
+    ]);
+  });
+
+  it('producto inexistente (404): no registra nada', async () => {
+    const { useCase, logger, productRepository } = setup();
+    productRepository.increaseStock.mockResolvedValueOnce(
+      Result.fail(RepositoryError.notFound()),
+    );
+
+    await useCase.execute(USER_ID, { productId: PRODUCT_ID, quantity: 5 });
+
+    expect(logger.entries).toEqual([]);
+  });
+
+  it('fallo de BD al guardar el movimiento (rollback): error inventory.stock_in.failed y sin registered', async () => {
+    const { useCase, logger, inventoryMovementRepository } = setup();
+    inventoryMovementRepository.create.mockResolvedValueOnce(
+      Result.fail(RepositoryError.unavailable()),
+    );
+
+    const result = await useCase.execute(USER_ID, {
+      productId: PRODUCT_ID,
+      quantity: 5,
+    });
+
+    expect(logger.entries).toHaveLength(1);
+    const entry = logger.entries[0];
+    expect(entry.level).toBe('error');
+    expect(entry.event).toBe('inventory.stock_in.failed');
+    expect(entry.data).toEqual({
+      productId: PRODUCT_ID,
+      quantity: 5,
+      code: result.getError().code,
+    });
+    expect(entry.error).toBe(result.getError());
   });
 });
 
