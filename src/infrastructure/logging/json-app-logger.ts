@@ -27,20 +27,73 @@ export interface JsonAppLoggerOptions {
   write?: (line: string, level: LogLevel) => void;
 }
 
-/** Claves cuyo valor nunca se escribe (también si es un objeto). */
-const SENSITIVE_KEY = /password|token|secret|authorization|hash|cookie/i;
+/**
+ * Claves cuyo valor nunca se escribe (también si es un objeto). Dos reglas:
+ * - Subcadena (sin distinguir mayúsculas) para términos inequívocos: cubre
+ *   `accesstoken`, `PasswordHash`, `x-api-key`… aunque no haya separadores.
+ *   `tokenVersion` se sigue redactando a propósito: contiene "token" y la
+ *   regla es conservadora (el código de logging usa `sessionVersion`).
+ * - Palabra completa (partiendo camelCase, `_`, `-`, `.`) para términos cortos
+ *   que como subcadena darían falsos positivos: `pass` (no `passengerCount`,
+ *   `bypassReason`, `compass`) y `otp` (no `hotpath`, `footprint`).
+ * `email` y `phone` son una red de seguridad para datos personales.
+ */
+const SENSITIVE_KEY_SUBSTRING =
+  /password|passwd|pwd|secret|token|jwt|bearer|credential|authorization|cookie|hash|api[-_]?key|private[-_]?key|connection[-_]?string|refresh|email|phone/i;
+const SENSITIVE_KEY_WORDS: ReadonlySet<string> = new Set(['pass', 'otp']);
 const REDACTED = '[REDACTED]';
+
+function isSensitiveKey(key: string): boolean {
+  if (SENSITIVE_KEY_SUBSTRING.test(key)) {
+    return true;
+  }
+  return key
+    .replace(/([a-z0-9])([A-Z])/g, '$1 $2')
+    .toLowerCase()
+    .split(/[^a-z0-9]+/)
+    .some((word) => SENSITIVE_KEY_WORDS.has(word));
+}
+
+/**
+ * Secretos reconocibles dentro de texto libre (mensajes y stacks de errores,
+ * strings de `data`): cabecera Bearer, JWT, hash bcrypt y credenciales en
+ * URLs de conexión (`postgres://user:pass@host` → `postgres://[REDACTED]@host`).
+ */
+const SECRET_PATTERNS: ReadonlyArray<readonly [RegExp, string]> = [
+  [/\bBearer\s+[A-Za-z0-9\-._~+/]+=*/gi, `Bearer ${REDACTED}`],
+  [/\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]*/g, REDACTED],
+  [/\$2[abxy]?\$\d{2}\$[./A-Za-z0-9]{20,}/g, REDACTED],
+  [/\b([a-z][a-z0-9+.-]*:\/\/)[^\s:/@]+:[^\s/]+@/gi, `$1${REDACTED}@`],
+];
+
+function scrubSecrets(text: string): string {
+  let output = text;
+  for (const [pattern, replacement] of SECRET_PATTERNS) {
+    output = output.replace(pattern, replacement);
+  }
+  return output;
+}
 
 const MAX_DEPTH = 8;
 const MAX_KEYS = 50;
 const MAX_ARRAY_ITEMS = 50;
 const MAX_STRING = 2_000;
 const MAX_STACK = 4_000;
+/** Stack de cada causa (el completo solo va en el error de arriba). */
+const MAX_CAUSE_STACK = 500;
+/** Niveles de `cause` que se recorren por debajo del error principal. */
+const MAX_CAUSE_DEPTH = 4;
+/** Stack del error principal cuando la línea no cabe. */
+const DEGRADED_STACK = 1_000;
+/** Mensaje del error en el último paso de degradación. */
+const DEGRADED_MESSAGE = 500;
 const MAX_EVENT = 200;
-/** Máximo de caracteres de una línea completa. */
-export const MAX_LINE_LENGTH = 16 * 1024;
-/** Pendiente (rojo): hoy se mide en caracteres con el mismo máximo. */
-export const MAX_LINE_BYTES = MAX_LINE_LENGTH;
+/**
+ * Máximo de BYTES (UTF-8) de una línea completa. Docker (json-file) y otros
+ * agentes parten las líneas de más de 16 KiB y el JSON queda roto: se deja
+ * margen por debajo.
+ */
+export const MAX_LINE_BYTES = 15 * 1024;
 
 /**
  * Implementación de `AppLogger`: una línea JSON por entrada (formato apto para
@@ -50,9 +103,12 @@ export const MAX_LINE_BYTES = MAX_LINE_LENGTH;
  *    "requestId":"…","userId":"…","data":{…},"error":{…}}
  *
  * - `requestId`/`userId` salen del contexto de la petición (AsyncLocalStorage).
- * - Redacta claves sensibles en cualquier nivel de `data`.
- * - Acota profundidad, claves, arrays, strings y tamaño total; tolera
- *   referencias circulares y getters que lanzan.
+ * - Redacta claves sensibles en cualquier nivel de `data` y secretos
+ *   reconocibles (Bearer, JWT, bcrypt, URLs con credenciales) en el texto.
+ * - Errores: cadena de `cause` hasta 4 niveles (stack completo solo arriba).
+ * - Acota profundidad, claves, arrays, strings y tamaño total (en bytes); si la
+ *   línea no cabe, degrada por pasos antes de dejar solo la cabecera.
+ * - Tolera referencias circulares y getters que lanzan.
  * - Nunca lanza.
  */
 export class JsonAppLogger extends AppLogger {
@@ -105,18 +161,10 @@ export class JsonAppLogger extends AppLogger {
         entry.data = sanitize(data, 0, []);
       }
       if (error !== undefined) {
-        entry.error = serializeError(error, true);
+        entry.error = serializeError(error, 0, new Set());
       }
 
-      let line = JSON.stringify(entry);
-      if (line.length > MAX_LINE_LENGTH && entry.data !== undefined) {
-        entry.data = { truncated: true, originalLength: line.length };
-        line = JSON.stringify(entry);
-      }
-      if (line.length > MAX_LINE_LENGTH) {
-        line = JSON.stringify({ ...header, truncated: true });
-      }
-
+      const line = fitLine(entry, header);
       this.write(line, level);
     } catch {
       // Último recurso: al menos que conste el evento. Si también falla
@@ -163,13 +211,100 @@ function truncate(value: string, max: number): string {
     : value;
 }
 
+/** Borra secretos reconocibles y acota la longitud. */
+function cleanText(value: string, max: number): string {
+  // Se limpia algo más de lo que se conserva: un secreto que cruza el corte
+  // se reconoce entero antes de recortar.
+  const scrubbed = scrubSecrets(
+    value.length > max * 2 ? value.slice(0, max * 2) : value,
+  );
+  if (scrubbed.length <= max && value.length <= max * 2) {
+    return scrubbed;
+  }
+  return `${scrubbed.slice(0, max)}…[truncated ${Math.max(value.length - max, 0)} chars]`;
+}
+
+const byteLength = (line: string) => Buffer.byteLength(line, 'utf8');
+
+/**
+ * Serializa la entrada respetando `MAX_LINE_BYTES`. Si no cabe, degrada por
+ * pasos (cada uno solo si el anterior no bastó) y en último caso deja solo la
+ * cabecera:
+ * 1. `data` → `{ truncated, originalBytes }`;
+ * 2. sin stacks en las causas;
+ * 3. stack principal recortado;
+ * 4. solo el primer nivel de causa;
+ * 5. error reducido a `{ name, message, code }`.
+ */
+function fitLine(
+  entry: Record<string, unknown>,
+  header: Record<string, unknown>,
+): string {
+  let line = JSON.stringify(entry);
+  const originalBytes = byteLength(line);
+  if (originalBytes <= MAX_LINE_BYTES) {
+    return line;
+  }
+
+  const error = entry.error as Record<string, unknown> | undefined;
+  const steps: Array<() => void> = [
+    () => {
+      if (entry.data !== undefined) {
+        entry.data = { truncated: true, originalBytes };
+      }
+    },
+    () => {
+      let cause = error?.cause;
+      while (isPlainRecord(cause)) {
+        delete cause.stack;
+        cause = cause.cause;
+      }
+    },
+    () => {
+      if (error && typeof error.stack === 'string') {
+        error.stack = truncate(error.stack, DEGRADED_STACK);
+      }
+    },
+    () => {
+      if (error && isPlainRecord(error.cause)) {
+        delete error.cause.cause;
+      }
+    },
+    () => {
+      if (error) {
+        const reduced: Record<string, unknown> = {
+          name: error.name,
+          message: truncate(String(error.message ?? ''), DEGRADED_MESSAGE),
+        };
+        if (error.code !== undefined) {
+          reduced.code = error.code;
+        }
+        entry.error = reduced;
+      }
+    },
+  ];
+
+  for (const step of steps) {
+    step();
+    line = JSON.stringify(entry);
+    if (byteLength(line) <= MAX_LINE_BYTES) {
+      return line;
+    }
+  }
+  return JSON.stringify({ ...header, truncated: true });
+}
+
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
 function sanitize(value: unknown, depth: number, ancestors: object[]): unknown {
   switch (typeof value) {
     case 'undefined':
     case 'boolean':
       return value;
     case 'string':
-      return truncate(value, MAX_STRING);
+      return cleanText(value, MAX_STRING);
     case 'number':
       return Number.isFinite(value) ? value : String(value);
     case 'bigint':
@@ -186,7 +321,7 @@ function sanitize(value: unknown, depth: number, ancestors: object[]): unknown {
     return Number.isNaN(value.getTime()) ? 'Invalid Date' : value.toISOString();
   }
   if (value instanceof Error) {
-    return serializeError(value, false);
+    return serializeError(value, 0, new Set());
   }
 
   const object = value as object;
@@ -225,7 +360,7 @@ function sanitize(value: unknown, depth: number, ancestors: object[]): unknown {
     const keys = Object.keys(object);
     const output: Record<string, unknown> = {};
     for (const key of keys.slice(0, MAX_KEYS)) {
-      if (SENSITIVE_KEY.test(key)) {
+      if (isSensitiveKey(key)) {
         output[key] = REDACTED;
         continue;
       }
@@ -248,44 +383,71 @@ function sanitize(value: unknown, depth: number, ancestors: object[]): unknown {
   }
 }
 
-/** name/message/code/kind/stack y, si `withCause`, la causa (un nivel). */
+/**
+ * name/message/code/errorCode/kind/meta/stack y la cadena de `cause` (hasta
+ * `MAX_CAUSE_DEPTH` niveles, con protección contra ciclos). El stack completo
+ * solo en el error de arriba (`level` 0); las causas llevan uno corto. `meta`
+ * pasa por la misma redacción y límites que `data`.
+ */
 function serializeError(
   error: unknown,
-  withCause: boolean,
+  level: number,
+  seen: Set<unknown>,
 ): Record<string, unknown> {
   if (!(error instanceof Error)) {
     return { name: 'NonError', message: describeNonError(error) };
   }
+  seen.add(error);
 
   const output: Record<string, unknown> = {
-    name: error.name,
-    message: truncate(String(error.message), MAX_STRING),
+    name: String(error.name),
+    message: cleanText(String(error.message), MAX_STRING),
   };
 
-  const { code, kind } = error as { code?: unknown; kind?: unknown };
+  const { code, errorCode, kind, meta } = error as {
+    code?: unknown;
+    errorCode?: unknown;
+    kind?: unknown;
+    meta?: unknown;
+  };
   if (typeof code === 'string' || typeof code === 'number') {
     output.code = code;
+  }
+  if (typeof errorCode === 'string') {
+    output.errorCode = errorCode;
   }
   if (typeof kind === 'string') {
     output.kind = kind;
   }
+  if (typeof meta === 'object' && meta !== null) {
+    output.meta = sanitize(meta, 1, []);
+  }
   if (typeof error.stack === 'string') {
-    output.stack = truncate(error.stack, MAX_STACK);
+    output.stack = cleanText(
+      error.stack,
+      level === 0 ? MAX_STACK : MAX_CAUSE_STACK,
+    );
   }
 
   const cause = (error as { cause?: unknown }).cause;
-  if (withCause && cause !== undefined) {
-    output.cause = serializeError(cause, false);
+  if (cause !== undefined) {
+    if (seen.has(cause)) {
+      output.cause = '[Circular]';
+    } else if (level >= MAX_CAUSE_DEPTH) {
+      output.cause = { truncated: true };
+    } else {
+      output.cause = serializeError(cause, level + 1, seen);
+    }
   }
   return output;
 }
 
 function describeNonError(value: unknown): string {
   if (typeof value === 'string') {
-    return truncate(value, MAX_STRING);
+    return cleanText(value, MAX_STRING);
   }
   try {
-    return truncate(
+    return cleanText(
       JSON.stringify(sanitize(value, 0, [])) ?? String(value),
       MAX_STRING,
     );
