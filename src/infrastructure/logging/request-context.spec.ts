@@ -91,9 +91,12 @@ describe('request-context', () => {
       'A-b_c.9',
       '0f8fad5b-d9cb-469f-a165-70867728950e',
       'x'.repeat(64),
-    ])('conserva un id del cliente seguro como clientRequestId: %s', (incoming) => {
-      expect(createRequestContext(incoming).clientRequestId).toBe(incoming);
-    });
+    ])(
+      'conserva un id del cliente seguro como clientRequestId: %s',
+      (incoming) => {
+        expect(createRequestContext(incoming).clientRequestId).toBe(incoming);
+      },
+    );
 
     it.each([
       ['vacío', ''],
@@ -103,13 +106,16 @@ describe('request-context', () => {
       ['caracteres raros', '<script>'],
       ['ausente', undefined],
       ['repetido (array)', ['a', 'b']],
-    ])('descarta el id del cliente si no es válido (%s)', (_label, incoming) => {
-      const store = createRequestContext(
-        incoming as string | string[] | undefined,
-      );
-      expect(store.requestId).toMatch(UUID_V4);
-      expect(store).not.toHaveProperty('clientRequestId');
-    });
+    ])(
+      'descarta el id del cliente si no es válido (%s)',
+      (_label, incoming) => {
+        const store = createRequestContext(
+          incoming as string | string[] | undefined,
+        );
+        expect(store.requestId).toMatch(UUID_V4);
+        expect(store).not.toHaveProperty('clientRequestId');
+      },
+    );
 
     it('genera ids distintos cada vez', () => {
       expect(createRequestContext(undefined).requestId).not.toBe(
