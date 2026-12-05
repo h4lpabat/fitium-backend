@@ -1,11 +1,9 @@
 import {
-  IsEnum,
   IsOptional,
   IsString,
   MaxLength,
   MinLength,
 } from 'class-validator';
-import { DocumentTypeEnum } from 'src/domain/enums/document-type.enum';
 
 export abstract class UpdateCustomerRequestDto {
   @IsOptional()
@@ -31,4 +29,22 @@ export abstract class UpdateCustomerRequestDto {
     message: 'El apellido debe tener máximo 50 caracteres',
   })
   lastName?: string;
+
+  @IsOptional()
+  @IsString({
+    message: 'El correo debe ser una cadena',
+  })
+  @MaxLength(150, {
+    message: 'El correo debe tener máximo 150 caracteres',
+  })
+  email?: string;
+
+  @IsOptional()
+  @IsString({
+    message: 'El teléfono debe ser una cadena',
+  })
+  @MaxLength(20, {
+    message: 'El teléfono debe tener máximo 20 caracteres',
+  })
+  phone?: string;
 }

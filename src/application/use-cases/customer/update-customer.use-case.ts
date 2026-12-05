@@ -44,8 +44,8 @@ export class UpdateCustomerUseCase {
       updatedCustomer = result.getValue();
     }
 
-    if (input.email) {
-      const result = updatedCustomer.changeEmail(input.email);
+    if (input.email !== undefined) {
+      const result = updatedCustomer.changeEmail(input.email || null);
       if (result.isFailure()) {
         return Result.fail(
           new ApplicationError(result.getError().message, 'CONFLICT'),
@@ -54,8 +54,8 @@ export class UpdateCustomerUseCase {
       updatedCustomer = result.getValue();
     }
 
-    if (input.phone) {
-      const result = updatedCustomer.changePhone(input.phone);
+    if (input.phone !== undefined) {
+      const result = updatedCustomer.changePhone(input.phone || null);
       if (result.isFailure()) {
         return Result.fail(
           new ApplicationError(result.getError().message, 'CONFLICT'),
