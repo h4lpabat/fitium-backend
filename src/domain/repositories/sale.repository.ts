@@ -4,6 +4,7 @@ import { RepositoryError } from '../errors/repository.error';
 
 export interface SaleFilters {
   cashRegisterId?: string;
+  customerId?: string;
   type?: PaymentTypeEnum;
   startDate?: Date;
   endDate?: Date;

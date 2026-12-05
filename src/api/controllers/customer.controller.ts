@@ -18,6 +18,8 @@ import { UpdateCustomerUseCase } from 'src/application/use-cases/customer/update
 import { UpdateCustomerRequestDto } from '../dtos/update-customer.request';
 import { ChangeStatusCustomerUseCase } from 'src/application/use-cases/customer/change-status-customer.use-case';
 import { ZodValidationPipe } from 'nestjs-zod';
+import { GetCustomerHistoryUseCase } from 'src/application/use-cases/customer/get-customer-history.use-case';
+import { unwrap } from '../shared/unwrap';
 
 @Controller('customers')
 export class CustomerController {
@@ -27,6 +29,7 @@ export class CustomerController {
     private readonly changeStatusCustomerUseCase: ChangeStatusCustomerUseCase,
     private readonly findAllCustomerUseCase: FindAllCustomersUseCase,
     private readonly findByIdCustomerUseCase: FindByIdCustomerUseCase,
+    private readonly getCustomerHistoryUseCase: GetCustomerHistoryUseCase,
   ) {}
 
   @Post()
@@ -43,6 +46,11 @@ export class CustomerController {
     }
 
     return customer.getValue();
+  }
+
+  @Get(':id/history')
+  async findHistory(@Param('id') id: string) {
+    return unwrap(await this.getCustomerHistoryUseCase.execute(id));
   }
 
   @Get(':id')

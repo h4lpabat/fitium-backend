@@ -142,6 +142,18 @@ export class PrismaSaleRepository implements SaleRepository {
       where.cashRegisterId = productIdResult.getValue();
     }
 
+    if (filters.customerId !== undefined) {
+      const customerIdResult = this.validateId(filters.customerId, 'read');
+
+      if (customerIdResult.isFailure()) {
+        return Result.fail<DomainSale[], RepositoryError>(
+          customerIdResult.getError(),
+        );
+      }
+
+      where.customerId = customerIdResult.getValue();
+    }
+
     if (filters.type !== undefined) {
       where.paymentType = filters.type;
     }

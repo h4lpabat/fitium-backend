@@ -7,10 +7,22 @@ import { PrismaModule } from 'src/prisma/prisma.module';
 import { FindByIdCustomerUseCase } from 'src/application/use-cases/customer/find-by-id-customer.use-case';
 import { UpdateCustomerUseCase } from 'src/application/use-cases/customer/update-customer.use-case';
 import { ChangeStatusCustomerUseCase } from 'src/application/use-cases/customer/change-status-customer.use-case';
+import { GetCustomerHistoryUseCase } from 'src/application/use-cases/customer/get-customer-history.use-case';
+import { PrismaSaleRepository } from 'src/infrastructure/persistence/prisma/prisma-sale.repository';
+import { PrismaMembershipRepository } from 'src/infrastructure/persistence/prisma/prisma-membership.repository';
+import { PrismaMembershipPlanRepository } from 'src/infrastructure/persistence/prisma/prisma-membership-plan.repository';
 
 @Module({
   imports: [PrismaModule],
   providers: [
+    {
+      provide: PrismaSaleRepository,
+      useClass: PrismaSaleRepository,
+    },
+    {
+      provide: PrismaMembershipRepository,
+      useClass: PrismaMembershipRepository,
+    },
     {
       provide: CreateCustomerUseCase,
       useFactory: (customerRepository: PrismaCustomerRepository) => {
@@ -45,6 +57,28 @@ import { ChangeStatusCustomerUseCase } from 'src/application/use-cases/customer/
         return new FindByIdCustomerUseCase(customerRepository);
       },
       inject: [PrismaCustomerRepository],
+    },
+    {
+      provide: GetCustomerHistoryUseCase,
+      useFactory: (
+        customerRepository: PrismaCustomerRepository,
+        saleRepository: PrismaSaleRepository,
+        membershipRepository: PrismaMembershipRepository,
+        membershipPlanRepository: PrismaMembershipPlanRepository,
+      ) => {
+        return new GetCustomerHistoryUseCase(
+          customerRepository,
+          saleRepository,
+          membershipRepository,
+          membershipPlanRepository,
+        );
+      },
+      inject: [
+        PrismaCustomerRepository,
+        PrismaSaleRepository,
+        PrismaMembershipRepository,
+        PrismaMembershipPlanRepository,
+      ],
     },
   ],
   controllers: [CustomerController],
