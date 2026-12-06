@@ -20,6 +20,7 @@ import { ChangeStatusCustomerUseCase } from 'src/application/use-cases/customer/
 import { ZodValidationPipe } from 'nestjs-zod';
 import { GetCustomerHistoryUseCase } from 'src/application/use-cases/customer/get-customer-history.use-case';
 import { unwrap } from '../shared/unwrap';
+import { ChangeCustomerStatusRequestDto } from '../dtos/change-customer-status.request';
 
 @Controller('customers')
 export class CustomerController {
@@ -59,17 +60,15 @@ export class CustomerController {
   }
 
   @Patch('change-status/:id')
-  async changeStatus(@Param('id') id: string) {
-    const customer = await this.changeStatusCustomerUseCase.execute(id);
-
-    if (customer.isFailure()) {
-      throw new BadRequestException(
-        customer.getError()?.message ??
-          'No se pudo cambiar el estado del.message',
-      );
-    }
-
-    return customer.getValue();
+  async changeStatus(
+    @Param('id') id: string,
+    @Body() request?: ChangeCustomerStatusRequestDto,
+  ) {
+    return unwrap(
+      await this.changeStatusCustomerUseCase.execute(id, {
+        status: request?.status,
+      }),
+    );
   }
 
   @Patch(':id')

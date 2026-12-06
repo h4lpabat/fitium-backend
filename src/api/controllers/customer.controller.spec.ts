@@ -88,4 +88,53 @@ describe('CustomerController', () => {
       });
     });
   });
+
+  describe('changeStatus', () => {
+    it('passes the requested status to the use case', async () => {
+      const { controller, useCases } = buildController();
+      const customer = {
+        id: CUSTOMER_ID,
+        firstName: 'Ana',
+        lastName: 'Gómez',
+        email: null,
+        phone: null,
+        status: false,
+      };
+      useCases.changeStatus.execute.mockResolvedValue(Result.ok(customer));
+
+      const response = await controller.changeStatus(CUSTOMER_ID, {
+        status: false,
+      });
+
+      expect(response).toEqual(customer);
+      expect(useCases.changeStatus.execute).toHaveBeenCalledWith(CUSTOMER_ID, {
+        status: false,
+      });
+    });
+
+    it('toggles when no body is sent', async () => {
+      const { controller, useCases } = buildController();
+      useCases.changeStatus.execute.mockResolvedValue(Result.ok({}));
+
+      await controller.changeStatus(CUSTOMER_ID, undefined);
+
+      expect(useCases.changeStatus.execute).toHaveBeenCalledWith(CUSTOMER_ID, {
+        status: undefined,
+      });
+    });
+
+    it('propagates NOT_FOUND as an ApplicationError so it maps to 404', async () => {
+      const { controller, useCases } = buildController();
+      useCases.changeStatus.execute.mockResolvedValue(
+        Result.fail(ApplicationError.notFound('Cliente no encontrado')),
+      );
+
+      const error = await captureError(
+        controller.changeStatus(CUSTOMER_ID, { status: true }),
+      );
+
+      expect(error).toBeInstanceOf(ApplicationError);
+      expect((error as ApplicationError).kind).toBe('NOT_FOUND');
+    });
+  });
 });

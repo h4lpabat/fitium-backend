@@ -2,60 +2,56 @@ import { CustomerRepository } from 'src/domain/repositories/customer.repository'
 import { Result } from 'src/shared/result';
 import { CreateCustomerOutput } from './dtos/create-customer.output';
 import { ApplicationError } from 'src/application/errors/application.error';
+import {
+  fromDomainError,
+  fromRepositoryError,
+} from 'src/application/errors/error.mapper';
 import { CustomerMapper } from 'src/application/mappers/customer.mapper';
+import { ChangeCustomerStatusInput } from './dtos/change-customer-status.input';
 
 export class ChangeStatusCustomerUseCase {
   constructor(private readonly _customerRepository: CustomerRepository) {}
 
+  /**
+   * With `input.status` the customer is set to that state (idempotent: no
+   * write when it already is). Without it the current state is toggled.
+   */
   async execute(
     id: string,
+    input: ChangeCustomerStatusInput = {},
   ): Promise<Result<CreateCustomerOutput, ApplicationError>> {
     const customerResult = await this._customerRepository.findById(id);
 
     if (customerResult.isFailure()) {
-      return Result.fail(
-        new ApplicationError('Error interno', 'INFRASTRUCTURE'),
-      );
+      return Result.fail(fromRepositoryError(customerResult.getError()));
     }
 
     const customer = customerResult.getValue();
 
     if (customer === null) {
-      return Result.fail(
-        new ApplicationError('Cliente no encontrado', 'NOT_FOUND'),
-      );
+      return Result.fail(ApplicationError.notFound('Cliente no encontrado'));
     }
 
-    let updatedCustomer = customer;
+    const targetStatus = input.status ?? !customer.isActive;
 
-    if (updatedCustomer.isActive) {
-      const result = updatedCustomer.deactivate();
-
-      if (result.isFailure()) {
-        return Result.ok(CustomerMapper.toResponseDTO(customer));
-      }
-
-      updatedCustomer = result.getValue();
-    } else {
-      const result = updatedCustomer.activate();
-
-      if (result.isFailure()) {
-        return Result.ok(CustomerMapper.toResponseDTO(customer));
-      }
-
-      updatedCustomer = result.getValue();
+    if (targetStatus === customer.isActive) {
+      return Result.ok(CustomerMapper.toResponseDTO(customer));
     }
 
-    const updateResult =
-      await this._customerRepository.updateStatus(updatedCustomer);
+    const changedResult = targetStatus
+      ? customer.activate()
+      : customer.deactivate();
+
+    if (changedResult.isFailure()) {
+      return Result.fail(fromDomainError(changedResult.getError()));
+    }
+
+    const updateResult = await this._customerRepository.updateStatus(
+      changedResult.getValue(),
+    );
+
     if (updateResult.isFailure()) {
-      const kind =
-        updateResult.getError().code === 'NOT_FOUND'
-          ? 'NOT_FOUND'
-          : 'INFRASTRUCTURE';
-      return Result.fail(
-        new ApplicationError('No se pudo actualizar el cliente', kind),
-      );
+      return Result.fail(fromRepositoryError(updateResult.getError()));
     }
 
     return Result.ok(CustomerMapper.toResponseDTO(updateResult.getValue()));
