@@ -265,4 +265,61 @@ describe('GetCustomerHistoryUseCase', () => {
     expect(result.getError().kind).toBe('NOT_FOUND');
     expect(repositories.saleRepository.findAll).not.toHaveBeenCalled();
   });
+
+  describe('current membership uses the America/Bogota calendar day', () => {
+    // 2026-12-07T01:00Z is 2026-12-06 20:00 in Bogota (UTC-5).
+    const EVENING_IN_BOGOTA = new Date('2026-12-07T01:00:00.000Z');
+
+    async function findCurrentMembership(membership: Membership) {
+      jest.setSystemTime(EVENING_IN_BOGOTA);
+      const repositories = buildRepositories();
+      repositories.customerRepository.findById.mockResolvedValue(
+        Result.ok(buildCustomer()),
+      );
+      repositories.saleRepository.findAll.mockResolvedValue(Result.ok([]));
+      repositories.membershipRepository.findAllByMemberId.mockResolvedValue(
+        Result.ok([membership]),
+      );
+      repositories.membershipPlanRepository.findById.mockResolvedValue(
+        Result.ok(buildPlan()),
+      );
+
+      const useCase = new GetCustomerHistoryUseCase(
+        repositories.customerRepository,
+        repositories.saleRepository,
+        repositories.membershipRepository,
+        repositories.membershipPlanRepository,
+      );
+
+      const result = await useCase.execute(CUSTOMER_ID);
+      expect(result.isSuccess()).toBe(true);
+      return result.getValue().currentMembership;
+    }
+
+    it('keeps a membership whose last day is today in Bogota as current after 19:00', async () => {
+      const membership = buildMembership({
+        id: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',
+        startDate: '2026-11-06T00:00:00.000Z',
+        endDate: '2026-12-07T00:00:00.000Z',
+        status: MembershipStatusEnum.ACTIVE,
+      });
+
+      const currentMembership = await findCurrentMembership(membership);
+
+      expect(currentMembership?.id).toBe(membership.id);
+    });
+
+    it('does not treat a membership starting tomorrow in Bogota as current after 19:00', async () => {
+      const membership = buildMembership({
+        id: 'cccccccc-cccc-4ccc-8ccc-cccccccccccc',
+        startDate: '2026-12-07T00:00:00.000Z',
+        endDate: '2027-01-07T00:00:00.000Z',
+        status: MembershipStatusEnum.ACTIVE,
+      });
+
+      const currentMembership = await findCurrentMembership(membership);
+
+      expect(currentMembership).toBeNull();
+    });
+  });
 });

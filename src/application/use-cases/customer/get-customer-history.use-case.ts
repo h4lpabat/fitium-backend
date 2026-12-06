@@ -8,6 +8,7 @@ import { CustomerRepository } from 'src/domain/repositories/customer.repository'
 import { MembershipPlanRepository } from 'src/domain/repositories/membership-plan.repository';
 import { MembershipRepository } from 'src/domain/repositories/membership.repository';
 import { SaleRepository } from 'src/domain/repositories/sale.repository';
+import { toBusinessCalendarDate } from 'src/shared/business-calendar';
 import { Result } from 'src/shared/result';
 import { GetCustomerHistoryOutput } from './dtos/get-customer-history.output';
 
@@ -56,11 +57,11 @@ export class GetCustomerHistoryUseCase {
           (first.createdAt?.getTime() ?? 0),
       );
 
-    const now = new Date();
+    const today = toBusinessCalendarDate(new Date());
     const currentMembership =
       membershipsResult
         .getValue()
-        .filter((membership) => membership.isActive(now))
+        .filter((membership) => membership.isActive(today))
         .sort(
           (first, second) =>
             second.startDate.getTime() - first.startDate.getTime(),
