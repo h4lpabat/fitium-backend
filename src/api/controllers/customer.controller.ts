@@ -77,15 +77,7 @@ export class CustomerController {
     @Param('id') id: string,
     @Body() request: UpdateCustomerRequestDto,
   ) {
-    const customer = await this.updateCustomerUseCase.execute(id, request);
-
-    if (customer.isFailure()) {
-      throw new BadRequestException(
-        customer.getError()?.message ?? 'No se pudo actualizar el cliente',
-      );
-    }
-
-    return customer.getValue();
+    return unwrap(await this.updateCustomerUseCase.execute(id, request));
   }
 
   @Get()

@@ -69,4 +69,23 @@ describe('CustomerController', () => {
       expect((error as ApplicationError).kind).toBe('INFRASTRUCTURE');
     });
   });
+
+  describe('update', () => {
+    it('propagates CONFLICT as an ApplicationError so it maps to 409', async () => {
+      const { controller, useCases } = buildController();
+      useCases.update.execute.mockResolvedValue(
+        Result.fail(ApplicationError.conflict('El correo ya esta en uso.')),
+      );
+
+      const error = await captureError(
+        controller.update(CUSTOMER_ID, { email: 'other@example.com' }),
+      );
+
+      expect(error).toBeInstanceOf(ApplicationError);
+      expect((error as ApplicationError).kind).toBe('CONFLICT');
+      expect(useCases.update.execute).toHaveBeenCalledWith(CUSTOMER_ID, {
+        email: 'other@example.com',
+      });
+    });
+  });
 });
