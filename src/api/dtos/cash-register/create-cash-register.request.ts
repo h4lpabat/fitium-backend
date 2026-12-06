@@ -1,19 +1,29 @@
 import { z } from 'zod';
+import { MAX_COP_AMOUNT } from '../shared/validation.constants';
+
+/**
+ * Saldo en caja: entero en COP, sin centavos.
+ *
+ * `min(0)` permite abrir una caja vacía y registrar un arqueo con faltante
+ * (cajón sin efectivo); coincide con `MIN_AMOUNT` del dominio.
+ */
+function cashAmountSchema(label: 'El saldo inicial' | 'El saldo contado') {
+  return z
+    .number({
+      message: `${label} debe ser un número entero en pesos, sin centavos`,
+    })
+    .int(`${label} debe ser un número entero en pesos, sin centavos`)
+    .min(0, `${label} no puede ser negativo`)
+    .max(MAX_COP_AMOUNT, `${label} es demasiado alto`);
+}
 
 export const CreateCashRegisterSchema = z.object({
-  initialAmount: z
-    .number('El saldo inicial debe ser un número')
-    .int('El saldo inicial debe ser un número entero en pesos, sin centavos')
-    .positive('El saldo inicial debe ser mayor que cero')
-    .max(99_999_999, 'El saldo inicial es demasiado alto'),
+  initialAmount: cashAmountSchema('El saldo inicial'),
 });
 
 export const CloseCashRegisterSchema = z.object({
-  countedAmount: z
-    .number('El saldo contado debe ser un número')
-    .int('El saldo contado debe ser un número entero en pesos, sin centavos')
-    .positive('El saldo contado debe ser mayor que cero')
-    .max(99_999_999, 'El saldo contado es demasiado alto'),
+  // 0 es un arqueo válido (cajón vacío): debe poder registrarse el faltante.
+  countedAmount: cashAmountSchema('El saldo contado'),
 });
 
 export type CreateCashRegisterRequestDto = z.infer<

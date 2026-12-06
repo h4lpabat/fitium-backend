@@ -5,6 +5,7 @@ export type RepositoryErrorCode =
   | 'VALIDATION'
   | 'UNAVAILABLE'
   | 'TIMEOUT'
+  | 'INSUFFICIENT_STOCK'
   | 'UNKNOWN';
 
 export type RepositoryOperation =
@@ -74,6 +75,18 @@ export class RepositoryError extends Error {
     options?: RepositoryErrorOptions,
   ): RepositoryError {
     return new RepositoryError(message, 'TIMEOUT', options);
+  }
+
+  /**
+   * Una operación atómica de salida de inventario no se aplicó porque el
+   * stock disponible es menor que la cantidad solicitada (o el producto no
+   * existe: el `UPDATE ... WHERE stock >= n` no distingue ambos casos).
+   */
+  static insufficientStock(
+    message = 'Stock insuficiente para el producto',
+    options?: RepositoryErrorOptions,
+  ): RepositoryError {
+    return new RepositoryError(message, 'INSUFFICIENT_STOCK', options);
   }
 
   static unknown(

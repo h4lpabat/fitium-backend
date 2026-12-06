@@ -63,7 +63,8 @@ export class PrismaProductRepository implements ProductRepository {
           name: product.name,
           price: product.price,
           categoryId: product.categoryId,
-          stock: product.stock,
+          // `stock` se omite a propósito: solo cambia vía increaseStock /
+          // decreaseStock para no pisar escrituras concurrentes (lost update).
         },
       });
     } catch (error) {
@@ -165,6 +166,153 @@ export class PrismaProductRepository implements ProductRepository {
     return this.toDomainResult(record, 'read');
   }
 
+  async findByIdForUpdate(
+    id: string,
+  ): Promise<Result<DomainProduct | null, RepositoryError>> {
+    // Validar antes de consultar: en PostgreSQL una sentencia fallida aborta
+    // la transacción entera, y un id mal formado daría 22P02.
+    const idResult = this.validateId(id, 'read');
+    if (idResult.isFailure()) {
+      return Result.fail(idResult.getError());
+    }
+
+    let rows: PrismaProduct[];
+
+    try {
+      // FOR NO KEY UPDATE (no FOR UPDATE): es el mismo modo que toma el
+      // UPDATE de stock (columna no clave), así que serializa con ventas,
+      // entradas y otros ajustes del producto, pero NO choca con el FOR KEY
+      // SHARE de las FK al insertar movimientos o detalles de venta de este
+      // producto en otras transacciones. En READ COMMITTED, si la fila estaba
+      // bloqueada, la lectura espera y devuelve la versión ya confirmada.
+      rows = await this._prismaService.$queryRaw<PrismaProduct[]>`
+        SELECT "id",
+               "category_id" AS "categoryId",
+               "name",
+               "price",
+               "stock",
+               "is_active" AS "isActive",
+               "created_at" AS "createdAt",
+               "updated_at" AS "updatedAt"
+        FROM "products"
+        WHERE "id" = ${idResult.getValue()}::uuid
+        FOR NO KEY UPDATE`;
+    } catch (error) {
+      return this.failure(error, 'Error bloqueando el producto', {
+        entity: PRODUCT_ENTITY,
+        field: 'id',
+        operation: 'read',
+      });
+    }
+
+    if (!Array.isArray(rows) || rows.length === 0) {
+      return Result.ok(null);
+    }
+
+    return this.toDomainResult(rows[0], 'read');
+  }
+
+  async increaseStock(
+    productId: string,
+    quantity: number,
+  ): Promise<Result<void, RepositoryError>> {
+    const idResult = this.validateId(productId, 'update');
+    if (idResult.isFailure()) {
+      return Result.fail(idResult.getError());
+    }
+
+    const quantityResult = this.validateStockQuantity(quantity);
+    if (quantityResult.isFailure()) {
+      return Result.fail(quantityResult.getError());
+    }
+
+    try {
+      // UPDATE atómico: la suma la hace PostgreSQL sobre el valor actual de
+      // la fila, no sobre un valor leído previamente en la aplicación.
+      await this._prismaService.product.update({
+        where: { id: idResult.getValue() },
+        data: { stock: { increment: quantityResult.getValue() } },
+      });
+    } catch (error) {
+      // P2025 (registro inexistente) se traduce a NOT_FOUND.
+      return this.failure(error, 'Error aumentando el stock del producto', {
+        entity: PRODUCT_ENTITY,
+        field: 'stock',
+        operation: 'update',
+      });
+    }
+
+    return Result.ok<void, RepositoryError>(undefined);
+  }
+
+  async decreaseStock(
+    productId: string,
+    quantity: number,
+  ): Promise<Result<void, RepositoryError>> {
+    const idResult = this.validateId(productId, 'update');
+    if (idResult.isFailure()) {
+      return Result.fail(idResult.getError());
+    }
+
+    const quantityResult = this.validateStockQuantity(quantity);
+    if (quantityResult.isFailure()) {
+      return Result.fail(quantityResult.getError());
+    }
+
+    const amount = quantityResult.getValue();
+    let count: number;
+
+    try {
+      // UPDATE condicionado: la comprobación y la resta ocurren en la misma
+      // sentencia, por lo que dos salidas concurrentes nunca dejan stock < 0.
+      const result = await this._prismaService.product.updateMany({
+        where: { id: idResult.getValue(), stock: { gte: amount } },
+        data: { stock: { decrement: amount } },
+      });
+      count = result.count;
+    } catch (error) {
+      return this.failure(error, 'Error disminuyendo el stock del producto', {
+        entity: PRODUCT_ENTITY,
+        field: 'stock',
+        operation: 'update',
+      });
+    }
+
+    if (count === 0) {
+      return Result.fail(
+        RepositoryError.insufficientStock(
+          'Stock insuficiente para el producto',
+          {
+            meta: { entity: PRODUCT_ENTITY, field: 'stock', operation: 'update' },
+          },
+        ),
+      );
+    }
+
+    return Result.ok<void, RepositoryError>(undefined);
+  }
+
+  private validateStockQuantity(
+    quantity: unknown,
+  ): Result<number, RepositoryError> {
+    if (
+      typeof quantity !== 'number' ||
+      !Number.isInteger(quantity) ||
+      quantity <= 0
+    ) {
+      return Result.fail(
+        RepositoryError.validation(
+          'La cantidad de stock debe ser un entero mayor que cero',
+          {
+            meta: { entity: PRODUCT_ENTITY, field: 'stock', operation: 'update' },
+          },
+        ),
+      );
+    }
+
+    return Result.ok<number, RepositoryError>(quantity);
+  }
+
   private validateId(
     id: unknown,
     operation: RepositoryOperation,
@@ -198,7 +346,7 @@ export class PrismaProductRepository implements ProductRepository {
       return Result.ok(this.toDomain(record));
     } catch (error) {
       return Result.fail(
-        RepositoryError.validation(
+        RepositoryError.unknown(
           'Los datos almacenados del producto no son válidos',
           {
             cause: error,

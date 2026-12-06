@@ -403,16 +403,6 @@ export class Product {
     );
   }
 
-  /** Ajuste absoluto de inventario (conteo físico, corrección administrativa). */
-  changeStock(stock: number): Result<Product, DomainError> {
-    const result = Product.validateStock(stock);
-    if (result.isFailure()) return Result.fail(result.getError());
-
-    return Result.ok(
-      this.copyWith({ stock: result.getValue(), updatedAt: new Date() }),
-    );
-  }
-
   changeCategory(categoryId: string): Result<Product, DomainError> {
     const result = Product.validateCategoryId(categoryId);
     if (result.isFailure()) return Result.fail(result.getError());
@@ -470,6 +460,26 @@ export class Product {
     return Result.ok(
       this.copyWith({
         stock: this._stock - quantityResult.getValue(),
+        updatedAt: new Date(),
+      }),
+    );
+  }
+
+  /**
+   * Ajuste por conteo físico: fija el stock en un objetivo absoluto.
+   *
+   * No persiste por sí solo. El caso de uso de ajuste lo usa para validar el
+   * objetivo y calcular el delta que se aplica de forma atómica al stock.
+   */
+  changeStock(targetStock: number): Result<Product, DomainError> {
+    const stockResult = Product.validateStock(targetStock);
+    if (stockResult.isFailure()) {
+      return Result.fail(stockResult.getError());
+    }
+
+    return Result.ok(
+      this.copyWith({
+        stock: stockResult.getValue(),
         updatedAt: new Date(),
       }),
     );

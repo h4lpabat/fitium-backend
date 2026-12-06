@@ -8,11 +8,13 @@ import {
   CreateProductSchema,
   UpdateProductRequestDto,
   UpdateProductSchema,
-} from '../dtos/product/create-cash-register.request';
+} from '../dtos/product/create-product.request';
 import { FindAllProductsUseCase } from 'src/application/use-cases/product/find-all-products.use-case';
 import { FindByIdProductUseCase } from 'src/application/use-cases/product/find-by-id-product.use-case';
 import { UpdateProductUseCase } from 'src/application/use-cases/product/update-product.use-case';
 import { ChangeStatusProductUseCase } from 'src/application/use-cases/product/change-status-product.use-case';
+import { CurrentUser } from '../decorators/current-user.decorator';
+import { IdParamSchema } from '../dtos/shared/id';
 
 @Controller('products')
 export class ProductController {
@@ -26,20 +28,23 @@ export class ProductController {
 
   @Post()
   async create(
+    @CurrentUser('sub') userId: string,
     @Body(new ZodValidationPipe(CreateProductSchema))
     request: CreateProductRequestDto,
   ) {
-    return unwrap(await this.createProductUseCase.execute(request));
+    return unwrap(await this.createProductUseCase.execute(userId, request));
   }
 
   @Patch('change-status/:id')
-  async changeStatus(@Param('id') id: string) {
+  async changeStatus(
+    @Param('id', new ZodValidationPipe(IdParamSchema)) id: string,
+  ) {
     return unwrap(await this.changeStatusProductUseCase.execute(id));
   }
 
   @Patch(':id')
   async update(
-    @Param('id') id: string,
+    @Param('id', new ZodValidationPipe(IdParamSchema)) id: string,
     @Body(new ZodValidationPipe(UpdateProductSchema))
     request: UpdateProductRequestDto,
   ) {
@@ -52,7 +57,9 @@ export class ProductController {
   }
 
   @Get(':id')
-  async findById(@Param('id') id: string) {
+  async findById(
+    @Param('id', new ZodValidationPipe(IdParamSchema)) id: string,
+  ) {
     return unwrap(await this.findByIdProductUseCase.execute(id));
   }
 }

@@ -10,9 +10,15 @@ import {
   RepositoryOperation,
 } from 'src/domain/errors/repository.error';
 import {
+  SaleDetailDraft,
   SaleFilters,
+  SalePaymentDraft,
   SaleRepository,
 } from 'src/domain/repositories/sale.repository';
+import {
+  PageRequest,
+  PageSlice,
+} from 'src/domain/repositories/pagination';
 import {
   PaymentType,
   Prisma,
@@ -22,6 +28,7 @@ import {
 import { PrismaService } from 'src/prisma/prisma.service';
 import { Result } from 'src/shared/result';
 import { mapPrismaError } from './prisma-error.mapper';
+import { toPageArgs } from './page-args';
 import { UUID_PATTERN } from 'src/shared/constants';
 
 const SALE_ENTITY = 'Sale';
@@ -30,10 +37,20 @@ const SALE_ENTITY = 'Sale';
 export class PrismaSaleRepository implements SaleRepository {
   constructor(private readonly prismaService: PrismaService) {}
 
-  async create(sale: DomainSale): Promise<Result<DomainSale, RepositoryError>> {
+  withTransaction(tx: Prisma.TransactionClient): SaleRepository {
+    return new PrismaSaleRepository(tx as unknown as PrismaService);
+  }
+
+  async register(
+    sale: DomainSale,
+    details: SaleDetailDraft[],
+    payments: SalePaymentDraft[],
+  ): Promise<Result<DomainSale, RepositoryError>> {
     let record: PrismaSale;
 
     try {
+      // Cabecera + detalle + pagos en un único create anidado: Prisma emite
+      // los INSERT dentro de la transacción activa (la de la venta).
       record = await this.prismaService.sale.create({
         data: {
           cashRegisterId: sale.cashRegisterId,
@@ -43,10 +60,30 @@ export class PrismaSaleRepository implements SaleRepository {
           total: sale.total,
           pendingBalance: sale.pendingBalance,
           status: sale.status,
+          details: {
+            // Producto XOR plan: el campo ausente queda `undefined` y Prisma
+            // no lo envía (la columna queda NULL).
+            create: details.map((detail) => ({
+              productId: detail.productId,
+              planId: detail.planId,
+              description: detail.description,
+              quantity: detail.quantity,
+              unitPrice: detail.unitPrice,
+              subtotal: detail.subtotal,
+            })),
+          },
+          payments: {
+            create: payments.map((payment) => ({
+              cashRegisterId: payment.cashRegisterId,
+              userId: payment.userId,
+              amount: payment.amount,
+              method: payment.method,
+            })),
+          },
         },
       });
     } catch (error) {
-      return this.failure<DomainSale>(error, 'Error creando la venta', {
+      return this.failure<DomainSale>(error, 'Error registrando la venta', {
         entity: SALE_ENTITY,
         operation: 'create',
       });
@@ -75,6 +112,11 @@ export class PrismaSaleRepository implements SaleRepository {
           total: sale.total,
           pendingBalance: sale.pendingBalance,
           status: sale.status,
+          // Sin estos campos la cancelación quedaría a medias en BD
+          // (status CANCELLED sin quién/cuándo/por qué).
+          cancelledAt: sale.cancelledAt,
+          cancelledById: sale.cancelledById,
+          cancellationReason: sale.cancellationReason,
         },
       });
     } catch (error) {
@@ -128,51 +170,18 @@ export class PrismaSaleRepository implements SaleRepository {
   async findAll(
     filters: SaleFilters = {},
   ): Promise<Result<DomainSale[], RepositoryError>> {
-    const where: Prisma.SaleWhereInput = {};
-
-    if (filters.cashRegisterId !== undefined) {
-      const productIdResult = this.validateId(filters.cashRegisterId, 'read');
-
-      if (productIdResult.isFailure()) {
-        return Result.fail<DomainSale[], RepositoryError>(
-          productIdResult.getError(),
-        );
-      }
-
-      where.cashRegisterId = productIdResult.getValue();
+    const whereResult = this.buildWhere(filters);
+    if (whereResult.isFailure()) {
+      return Result.fail(whereResult.getError());
     }
-
-    if (filters.customerId !== undefined) {
-      const customerIdResult = this.validateId(filters.customerId, 'read');
-
-      if (customerIdResult.isFailure()) {
-        return Result.fail<DomainSale[], RepositoryError>(
-          customerIdResult.getError(),
-        );
-      }
-
-      where.customerId = customerIdResult.getValue();
-    }
-
-    if (filters.type !== undefined) {
-      where.paymentType = filters.type;
-    }
-
-    if (filters.startDate !== undefined || filters.endDate !== undefined) {
-      where.createdAt = {
-        gte: filters.startDate,
-        lte: filters.endDate,
-      };
-    }
+    const where = whereResult.getValue();
 
     let records: PrismaSale[];
 
     try {
       records = await this.prismaService.sale.findMany({
         where,
-        orderBy: {
-          createdAt: 'desc',
-        },
+        orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
       });
     } catch (error) {
       return this.failure<DomainSale[]>(error, 'Error obteniendo las ventas', {
@@ -196,13 +205,124 @@ export class PrismaSaleRepository implements SaleRepository {
     return Result.ok(products);
   }
 
+  async findPage(
+    filters: SaleFilters,
+    page: PageRequest,
+  ): Promise<Result<PageSlice<DomainSale>, RepositoryError>> {
+    const pageArgs = toPageArgs(page, SALE_ENTITY);
+    if (pageArgs.isFailure()) {
+      return Result.fail(pageArgs.getError());
+    }
+    const whereResult = this.buildWhere(filters);
+    if (whereResult.isFailure()) {
+      return Result.fail(whereResult.getError());
+    }
+    const where = whereResult.getValue();
+
+    let total: number;
+    let records: PrismaSale[];
+
+    try {
+      // En serie: dentro de la transacción del UoW el cliente no admite
+      // consultas en paralelo.
+      total = await this.prismaService.sale.count({ where });
+      records = await this.prismaService.sale.findMany({
+        where,
+        orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+        ...pageArgs.getValue(),
+      });
+    } catch (error) {
+      return this.failure<PageSlice<DomainSale>>(
+        error,
+        'Error obteniendo las ventas',
+        { entity: SALE_ENTITY, operation: 'read' },
+      );
+    }
+
+    const items: DomainSale[] = [];
+    for (const record of records) {
+      const mapped = this.toDomainResult(record, 'read');
+      if (mapped.isFailure()) {
+        return Result.fail(mapped.getError());
+      }
+      items.push(mapped.getValue());
+    }
+
+    return Result.ok({ items, total });
+  }
+
+  /** `where` común de `findAll` y `findPage`. Valida antes de consultar. */
+  private buildWhere(
+    filters: SaleFilters,
+  ): Result<Prisma.SaleWhereInput, RepositoryError> {
+    const where: Prisma.SaleWhereInput = {};
+
+    if (filters.cashRegisterId !== undefined) {
+      const cashRegisterIdResult = this.validateId(
+        filters.cashRegisterId,
+        'read',
+        'El ID de la caja',
+      );
+
+      if (cashRegisterIdResult.isFailure()) {
+        return Result.fail<Prisma.SaleWhereInput, RepositoryError>(
+          cashRegisterIdResult.getError(),
+        );
+      }
+
+      where.cashRegisterId = cashRegisterIdResult.getValue();
+    }
+
+    if (filters.customerId !== undefined) {
+      const customerIdResult = this.validateId(
+        filters.customerId,
+        'read',
+        'El ID del cliente',
+      );
+
+      if (customerIdResult.isFailure()) {
+        return Result.fail<Prisma.SaleWhereInput, RepositoryError>(
+          customerIdResult.getError(),
+        );
+      }
+
+      where.customerId = customerIdResult.getValue();
+    }
+
+    if (filters.type !== undefined) {
+      where.paymentType = filters.type;
+    }
+
+    if (filters.status !== undefined) {
+      const status = MAP_STATUS_PRISMA[filters.status];
+      if (status === undefined) {
+        return Result.fail<Prisma.SaleWhereInput, RepositoryError>(
+          RepositoryError.validation('Estado de venta no válido', {
+            meta: { entity: SALE_ENTITY, field: 'status', operation: 'read' },
+          }),
+        );
+      }
+      where.status = status;
+    }
+
+    if (filters.startDate !== undefined || filters.endDate !== undefined) {
+      where.createdAt = {
+        gte: filters.startDate,
+        lte: filters.endDate,
+      };
+    }
+
+    return Result.ok(where);
+  }
+
   private validateId(
     id: unknown,
     operation: RepositoryOperation,
+    label = 'El ID de la venta',
   ): Result<string, RepositoryError> {
     if (typeof id !== 'string' || id.trim().length === 0) {
       return Result.fail<string, RepositoryError>(
-        RepositoryError.validation('El ID de la venta es obligatorio', {
+        RepositoryError.validation(`${label} es obligatorio`, {
           meta: { entity: SALE_ENTITY, field: 'id', operation },
         }),
       );
@@ -212,7 +332,7 @@ export class PrismaSaleRepository implements SaleRepository {
 
     if (!UUID_PATTERN.test(normalized)) {
       return Result.fail<string, RepositoryError>(
-        RepositoryError.validation('El ID de la venta no es un UUID válido', {
+        RepositoryError.validation(`${label} no es un UUID válido`, {
           meta: { entity: SALE_ENTITY, field: 'id', operation },
         }),
       );
@@ -229,7 +349,7 @@ export class PrismaSaleRepository implements SaleRepository {
       return Result.ok<DomainSale, RepositoryError>(this.toDomain(record));
     } catch (error) {
       return Result.fail<DomainSale, RepositoryError>(
-        RepositoryError.validation(
+        RepositoryError.unknown(
           'Los datos almacenados del producto no son válidos',
           {
             cause: error,
@@ -286,4 +406,10 @@ export const MAP_STATUS_DOMAIN: Record<SaleStatus, SaleStatusEnum> = {
   [SaleStatus.PAID]: SaleStatusEnum.PAID,
   [SaleStatus.CANCELLED]: SaleStatusEnum.CANCELLED,
   [SaleStatus.PENDING]: SaleStatusEnum.PENDING,
+};
+
+const MAP_STATUS_PRISMA: Record<SaleStatusEnum, SaleStatus> = {
+  [SaleStatusEnum.PAID]: SaleStatus.PAID,
+  [SaleStatusEnum.CANCELLED]: SaleStatus.CANCELLED,
+  [SaleStatusEnum.PENDING]: SaleStatus.PENDING,
 };

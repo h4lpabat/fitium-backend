@@ -3,6 +3,10 @@ import { ProductMapper } from 'src/application/mappers/product.mapper';
 import { ProductRepository } from 'src/domain/repositories/product.repository';
 import { Result } from 'src/shared/result';
 import { CreateProductOutput } from './dtos/create-product.output';
+import {
+  fromDomainError,
+  fromRepositoryError,
+} from 'src/application/errors/error.mapper';
 
 export class ChangeStatusProductUseCase {
   constructor(private readonly productRepository: ProductRepository) {}
@@ -13,9 +17,7 @@ export class ChangeStatusProductUseCase {
     const productResult = await this.productRepository.findById(id);
 
     if (productResult.isFailure()) {
-      return Result.fail(
-        ApplicationError.infrastructure(productResult.getError().message),
-      );
+      return Result.fail(fromRepositoryError(productResult.getError()));
     }
 
     const product = productResult.getValue();
@@ -30,9 +32,7 @@ export class ChangeStatusProductUseCase {
       const result = updateProduct.deactivate();
 
       if (result.isFailure()) {
-        return Result.fail(
-          ApplicationError.conflict(result.getError().message),
-        );
+        return Result.fail(fromDomainError(result.getError()));
       }
 
       updateProduct = result.getValue();
@@ -41,9 +41,7 @@ export class ChangeStatusProductUseCase {
         const result = updateProduct.activate();
 
         if (result.isFailure()) {
-          return Result.fail(
-            ApplicationError.conflict(result.getError().message),
-          );
+          return Result.fail(fromDomainError(result.getError()));
         }
 
         updateProduct = result.getValue();
@@ -53,9 +51,7 @@ export class ChangeStatusProductUseCase {
     const updated = await this.productRepository.changeStatus(updateProduct);
 
     if (updated.isFailure()) {
-      return Result.fail(
-        ApplicationError.infrastructure(updated.getError().message),
-      );
+      return Result.fail(fromRepositoryError(updated.getError()));
     }
 
     return Result.ok(ProductMapper.toResponseDTO(updated.getValue()));

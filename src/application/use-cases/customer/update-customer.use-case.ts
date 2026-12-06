@@ -67,13 +67,13 @@ export class UpdateCustomerUseCase {
   ): Result<Customer, DomainError> {
     let updatedCustomer = customer;
 
-    if (input.firstName) {
+    if (input.firstName !== undefined) {
       const result = updatedCustomer.changeFirstName(input.firstName);
       if (result.isFailure()) return result;
       updatedCustomer = result.getValue();
     }
 
-    if (input.lastName) {
+    if (input.lastName !== undefined) {
       const result = updatedCustomer.changeLastName(input.lastName);
       if (result.isFailure()) return result;
       updatedCustomer = result.getValue();

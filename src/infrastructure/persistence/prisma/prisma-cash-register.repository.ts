@@ -8,10 +8,18 @@ import {
   RepositoryErrorMeta,
   RepositoryOperation,
 } from 'src/domain/errors/repository.error';
-import { CashRegisterRepository } from 'src/domain/repositories/cash-register.repository';
+import {
+  CashRegisterPaymentsByMethod,
+  CashRegisterRepository,
+  CashRegisterSummaryTotals,
+  CloseCashRegisterCommand,
+} from 'src/domain/repositories/cash-register.repository';
 import {
   CashRegisterStatus,
+  PaymentMethod,
+  Prisma,
   CashRegister as PrismaCashRegister,
+  SaleStatus,
 } from 'src/generated/prisma/client';
 import { PrismaService } from 'src/prisma/prisma.service';
 import { Result } from 'src/shared/result';
@@ -23,6 +31,10 @@ const CASH_REGISTER_ENTITY = 'CASH_REGISTER';
 @Injectable()
 export class PrismaCashRegisterRepository implements CashRegisterRepository {
   constructor(private readonly _prismaService: PrismaService) {}
+
+  withTransaction(tx: Prisma.TransactionClient): CashRegisterRepository {
+    return new PrismaCashRegisterRepository(tx as unknown as PrismaService);
+  }
 
   async create(
     cashRegister: DomainCashRegister,
@@ -176,37 +188,250 @@ export class PrismaCashRegisterRepository implements CashRegisterRepository {
     return this.toDomainResult(record, 'update');
   }
 
-  async close(
-    cashRegister: DomainCashRegister,
-  ): Promise<Result<DomainCashRegister, RepositoryError>> {
+  async lockOpenForSale(
+    cashRegisterId: string,
+  ): Promise<Result<boolean, RepositoryError>> {
+    // Validar antes de consultar: en PostgreSQL una sentencia fallida aborta
+    // la transacción entera, y un id mal formado daría 22P02.
+    const idResult = this.validateId(cashRegisterId, 'read');
+    if (idResult.isFailure()) {
+      return Result.fail(idResult.getError());
+    }
+
+    let rows: Array<{ id: string }>;
+
     try {
-      const id = cashRegister.id;
+      // Plantilla etiquetada: `${...}` viaja como parámetro ($1), nunca se
+      // concatena. El cast `::uuid` evita `uuid = text` si el driver envía el
+      // parámetro como texto. FOR SHARE (y no FOR KEY SHARE, que es lo que
+      // toman los INSERT con FK) es lo que entra en conflicto con el UPDATE
+      // del cierre.
+      rows = await this._prismaService.$queryRaw<Array<{ id: string }>>`
+        SELECT "id"
+        FROM "cash_registers"
+        WHERE "id" = ${idResult.getValue()}::uuid
+          AND "status" = 'OPEN'
+        FOR SHARE`;
+    } catch (error) {
+      return this.failure(error, 'Error bloqueando la caja', {
+        entity: CASH_REGISTER_ENTITY,
+        field: 'id',
+        operation: 'read',
+      });
+    }
 
-      if (!id) {
-        return Result.fail(new RepositoryError('La caja no está persistida'));
-      }
+    return Result.ok(Array.isArray(rows) && rows.length > 0);
+  }
 
-      const cash = await this._prismaService.cashRegister.update({
+  async closeIfOpen(
+    command: CloseCashRegisterCommand,
+  ): Promise<Result<boolean, RepositoryError>> {
+    const idResult = this.validateId(command.id, 'update');
+    if (idResult.isFailure()) {
+      return Result.fail(idResult.getError());
+    }
+
+    let count: number;
+
+    try {
+      const result = await this._prismaService.cashRegister.updateMany({
         where: {
-          id,
+          id: idResult.getValue(),
           status: CashRegisterStatus.OPEN,
         },
         data: {
-          closedById: cashRegister.closedById,
-          closedAt: new Date(),
-          expectedAmount: cashRegister.expectedAmount,
-          countedAmount: cashRegister.countedAmount,
           status: CashRegisterStatus.CLOSED,
+          closedAt: command.closedAt,
+          closedById: command.closedById,
+          countedAmount: command.countedAmount,
         },
       });
-
-      return Result.ok(this.toDomain(cash));
+      count = result.count;
     } catch (error) {
-      console.error(error);
-      return Result.fail(
-        new RepositoryError('Error. Ocurrio un problema cerrando caja'),
-      );
+      return this.failure(error, 'Error cerrando la caja', {
+        entity: CASH_REGISTER_ENTITY,
+        field: 'id',
+        operation: 'update',
+      });
     }
+
+    return Result.ok(count > 0);
+  }
+
+  async sumCashPayments(
+    cashRegisterId: string,
+  ): Promise<Result<number, RepositoryError>> {
+    const idResult = this.validateId(cashRegisterId, 'read');
+    if (idResult.isFailure()) {
+      return Result.fail(idResult.getError());
+    }
+
+    let sum: number | null;
+
+    try {
+      // SUM en la base de datos (no en memoria). `aggregate` devuelve number
+      // (un SUM crudo de PostgreSQL llegaría como BigInt).
+      const result = await this._prismaService.payment.aggregate({
+        _sum: { amount: true },
+        where: this.registerPaymentsWhere(
+          idResult.getValue(),
+          PaymentMethod.CASH,
+        ),
+      });
+      sum = result._sum.amount;
+    } catch (error) {
+      return this.failure(error, 'Error calculando el efectivo de la caja', {
+        entity: CASH_REGISTER_ENTITY,
+        field: 'id',
+        operation: 'read',
+      });
+    }
+
+    return Result.ok(sum === null || sum === undefined ? 0 : Number(sum));
+  }
+
+  async saveExpectedAmount(
+    cashRegisterId: string,
+    expectedAmount: number,
+  ): Promise<Result<DomainCashRegister, RepositoryError>> {
+    const idResult = this.validateId(cashRegisterId, 'update');
+    if (idResult.isFailure()) {
+      return Result.fail(idResult.getError());
+    }
+
+    let record: PrismaCashRegister;
+
+    try {
+      record = await this._prismaService.cashRegister.update({
+        where: { id: idResult.getValue() },
+        data: { expectedAmount },
+      });
+    } catch (error) {
+      return this.failure(error, 'Error guardando el monto esperado', {
+        entity: CASH_REGISTER_ENTITY,
+        field: 'id',
+        operation: 'update',
+      });
+    }
+
+    return this.toDomainResult(record, 'update');
+  }
+
+  async getSummaryTotals(
+    cashRegisterId: string,
+  ): Promise<Result<CashRegisterSummaryTotals, RepositoryError>> {
+    const idResult = this.validateId(cashRegisterId, 'read');
+    if (idResult.isFailure()) {
+      return Result.fail(idResult.getError());
+    }
+    const id = idResult.getValue();
+
+    let paymentGroups: Array<{
+      method: PaymentMethod;
+      _sum: { amount: number | null };
+    }>;
+    let saleGroups: Array<{
+      status: SaleStatus;
+      _count: { _all: number };
+      _sum: { pendingBalance: number | null };
+    }>;
+
+    try {
+      // Dos agregaciones en la BD (sin traer filas) dentro de UNA transacción
+      // REPEATABLE READ de solo lectura: ambas ven la misma instantánea, así
+      // una venta confirmada entre las dos no aparece en una y no en la otra.
+      // En serie: un cliente de transacción interactiva no admite consultas
+      // en paralelo. Con el cliente raíz abre su propia transacción; sobre
+      // un cliente de transacción (withTransaction) no existe `$transaction`:
+      // se usa esa misma transacción (ya da una instantánea coherente según
+      // su aislamiento) y las agregaciones van en serie sobre ella.
+      const aggregate = async (tx: Prisma.TransactionClient) => {
+        const payments = await tx.payment.groupBy({
+          by: ['method'],
+          _sum: { amount: true },
+          where: this.registerPaymentsWhere(id),
+        });
+        const sales = await tx.sale.groupBy({
+          by: ['status'],
+          _count: { _all: true },
+          _sum: { pendingBalance: true },
+          where: { cashRegisterId: id },
+        });
+        return [payments, sales] as const;
+      };
+      const client = this._prismaService as Partial<PrismaService>;
+      if (typeof client.$transaction !== 'function') {
+        [paymentGroups, saleGroups] = await aggregate(
+          this._prismaService as unknown as Prisma.TransactionClient,
+        );
+      } else {
+        [paymentGroups, saleGroups] = await this._prismaService.$transaction(
+          async (tx) => {
+            // Prisma no tiene opción "read only": se fija en la propia
+            // transacción (PostgreSQL permite pasar a READ ONLY en cualquier
+            // momento antes de escribir).
+            await tx.$executeRaw`SET TRANSACTION READ ONLY`;
+            return aggregate(tx);
+          },
+          { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead },
+        );
+      }
+    } catch (error) {
+      return this.failure(error, 'Error calculando el resumen de la caja', {
+        entity: CASH_REGISTER_ENTITY,
+        field: 'id',
+        operation: 'read',
+      });
+    }
+
+    const paymentsByMethod: CashRegisterPaymentsByMethod = {
+      CASH: 0,
+      CARD: 0,
+      TRANSFER: 0,
+    };
+    for (const group of paymentGroups) {
+      paymentsByMethod[group.method] = toInt(group._sum.amount);
+    }
+
+    let salesCount = 0;
+    let cancelledSalesCount = 0;
+    let pendingBalanceTotal = 0;
+    for (const group of saleGroups) {
+      const count = toInt(group._count._all);
+      if (group.status === SaleStatus.CANCELLED) {
+        cancelledSalesCount += count;
+        continue;
+      }
+      salesCount += count;
+      if (group.status === SaleStatus.PENDING) {
+        pendingBalanceTotal += toInt(group._sum.pendingBalance);
+      }
+    }
+
+    return Result.ok({
+      paymentsByMethod,
+      salesCount,
+      cancelledSalesCount,
+      pendingBalanceTotal,
+    });
+  }
+
+  /**
+   * Único filtro de "pagos que cuentan en la caja": registrados en ella
+   * (payments.cashRegisterId) y de una venta no cancelada. Lo usan el cierre
+   * (`sumCashPayments`) y el resumen, para que no diverjan.
+   */
+  private registerPaymentsWhere(
+    cashRegisterId: string,
+    method?: PaymentMethod,
+  ): Prisma.PaymentWhereInput {
+    return {
+      cashRegisterId,
+      ...(method === undefined ? {} : { method }),
+      sale: {
+        status: { not: SaleStatus.CANCELLED },
+      },
+    };
   }
 
   private validateId(
@@ -244,8 +469,8 @@ export class PrismaCashRegisterRepository implements CashRegisterRepository {
       );
     } catch (error) {
       return Result.fail<DomainCashRegister, RepositoryError>(
-        RepositoryError.validation(
-          'Los datos almacenados del producto no son válidos',
+        RepositoryError.unknown(
+          'Los datos almacenados de la caja no son válidos',
           {
             cause: error,
             meta: { entity: CASH_REGISTER_ENTITY, operation },
@@ -290,6 +515,10 @@ export class PrismaCashRegisterRepository implements CashRegisterRepository {
   private mapStatusDomain(status: CashRegisterStatus): CashRegisterStatusEnum {
     return DOMAIN_STATUS_MAPPER[status];
   }
+}
+
+function toInt(value: number | bigint | null | undefined): number {
+  return value === null || value === undefined ? 0 : Number(value);
 }
 
 const DOMAIN_STATUS_MAPPER: Record<CashRegisterStatus, CashRegisterStatusEnum> =

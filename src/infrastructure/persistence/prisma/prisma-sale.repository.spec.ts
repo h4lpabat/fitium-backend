@@ -1,0 +1,305 @@
+import {
+  PaymentMethodEnum,
+  PaymentTypeEnum,
+  Sale,
+  SaleStatusEnum,
+} from 'src/domain/entities/sale.entity';
+import { PrismaService } from 'src/prisma/prisma.service';
+import { PrismaSaleRepository } from './prisma-sale.repository';
+
+const CASH_ID = '55555555-5555-4555-8555-555555555555';
+const USER_ID = '22222222-2222-4222-8222-222222222222';
+const CUSTOMER_ID = '66666666-6666-4666-8666-666666666666';
+const PRODUCT_ID = '11111111-1111-4111-8111-111111111111';
+const SALE_ID = '77777777-7777-4777-8777-777777777777';
+
+describe('PrismaSaleRepository.register', () => {
+  it('crea cabecera, detalle y pagos en un único create anidado y mapea el status', async () => {
+    const create = jest.fn(async ({ data }) => ({
+      id: SALE_ID,
+      cashRegisterId: data.cashRegisterId,
+      userId: data.userId,
+      customerId: data.customerId,
+      paymentType: data.paymentType,
+      total: data.total,
+      pendingBalance: data.pendingBalance,
+      status: data.status,
+      createdAt: new Date(),
+      updatedAt: new Date(),
+      cancelledAt: null,
+      cancelledById: null,
+      cancellationReason: null,
+    }));
+    const repository = new PrismaSaleRepository({
+      sale: { create },
+    } as unknown as PrismaService);
+
+    const sale = Sale.create({
+      cashRegisterId: CASH_ID,
+      userId: USER_ID,
+      customerId: CUSTOMER_ID,
+      paymentType: PaymentTypeEnum.INSTALLMENTS,
+      total: 100_000,
+      pendingBalance: 70_000,
+      status: SaleStatusEnum.PENDING,
+    }).getValue();
+
+    const result = await repository.register(
+      sale,
+      [
+        {
+          productId: PRODUCT_ID,
+          description: 'Proteina',
+          quantity: 1,
+          unitPrice: 100_000,
+          subtotal: 100_000,
+        },
+      ],
+      [
+        {
+          cashRegisterId: CASH_ID,
+          userId: USER_ID,
+          amount: 30_000,
+          method: PaymentMethodEnum.CARD,
+        },
+      ],
+    );
+
+    const data = create.mock.calls[0][0].data;
+    expect(data.total).toBe(100_000);
+    expect(data.pendingBalance).toBe(70_000);
+    expect(data.details).toEqual({
+      create: [
+        {
+          productId: PRODUCT_ID,
+          description: 'Proteina',
+          quantity: 1,
+          unitPrice: 100_000,
+          subtotal: 100_000,
+        },
+      ],
+    });
+    expect(data.payments).toEqual({
+      create: [
+        {
+          cashRegisterId: CASH_ID,
+          userId: USER_ID,
+          amount: 30_000,
+          method: 'CARD',
+        },
+      ],
+    });
+
+    // I-03: el status sale del mapa de estados, no del de tipo de pago.
+    const saved = result.getValue();
+    expect(saved.status).toBe(SaleStatusEnum.PENDING);
+    expect(saved.paymentType).toBe(PaymentTypeEnum.INSTALLMENTS);
+  });
+});
+
+describe('PrismaSaleRepository: líneas de plan y filtros', () => {
+  const PLAN_ID = '44444444-4444-4444-8444-444444444441';
+
+  function saleRecord(data: Record<string, unknown> = {}) {
+    return {
+      id: SALE_ID,
+      cashRegisterId: CASH_ID,
+      userId: USER_ID,
+      customerId: CUSTOMER_ID,
+      paymentType: 'CASH',
+      total: 80_000,
+      pendingBalance: 0,
+      status: 'PAID',
+      createdAt: new Date(),
+      updatedAt: new Date(),
+      cancelledAt: null,
+      cancelledById: null,
+      cancellationReason: null,
+      ...data,
+    };
+  }
+
+  it('una línea de plan se guarda con planId y sin productId', async () => {
+    const create = jest.fn<Promise<ReturnType<typeof saleRecord>>, [unknown]>(
+      async () => saleRecord(),
+    );
+    const repository = new PrismaSaleRepository({
+      sale: { create },
+    } as unknown as PrismaService);
+    const sale = Sale.create({
+      cashRegisterId: CASH_ID,
+      userId: USER_ID,
+      customerId: CUSTOMER_ID,
+      paymentType: PaymentTypeEnum.CASH,
+      total: 80_000,
+      pendingBalance: 0,
+      status: SaleStatusEnum.PAID,
+    }).getValue();
+
+    await repository.register(
+      sale,
+      [
+        {
+          planId: PLAN_ID,
+          description: 'Mensual',
+          quantity: 1,
+          unitPrice: 80_000,
+          subtotal: 80_000,
+        },
+      ],
+      [],
+    );
+
+    const args = create.mock.calls[0][0] as {
+      data: { details: { create: Array<Record<string, unknown>> } };
+    };
+    const [line] = args.data.details.create;
+    expect(line.planId).toBe(PLAN_ID);
+    expect(line.productId).toBeUndefined();
+  });
+
+  it('findAll filtra por cliente y estado y valida el UUID del cliente', async () => {
+    const findMany = jest.fn<Promise<ReturnType<typeof saleRecord>[]>, [unknown]>(
+      async () => [saleRecord()],
+    );
+    const repository = new PrismaSaleRepository({
+      sale: { findMany },
+    } as unknown as PrismaService);
+
+    await repository.findAll({
+      customerId: CUSTOMER_ID.toUpperCase(),
+      status: SaleStatusEnum.PENDING,
+      cashRegisterId: CASH_ID,
+    });
+
+    expect(findMany).toHaveBeenCalledWith({
+      where: {
+        customerId: CUSTOMER_ID,
+        status: 'PENDING',
+        cashRegisterId: CASH_ID,
+      },
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+    });
+
+    const invalid = await repository.findAll({ customerId: 'x' });
+    expect(invalid.getError().code).toBe('VALIDATION');
+    expect(findMany).toHaveBeenCalledTimes(1);
+  });
+
+  it('findPage: count + findMany con el mismo where, orden estable y skip/take de la página', async () => {
+    const findMany = jest.fn<Promise<ReturnType<typeof saleRecord>[]>, [unknown]>(
+      async () => [saleRecord()],
+    );
+    const count = jest.fn<Promise<number>, [unknown]>(async () => 41);
+    const repository = new PrismaSaleRepository({
+      sale: { findMany, count },
+    } as unknown as PrismaService);
+    const startDate = new Date('2026-11-01T05:00:00.000Z');
+
+    const result = await repository.findPage(
+      { customerId: CUSTOMER_ID.toUpperCase(), startDate },
+      { page: 3, pageSize: 20 },
+    );
+
+    const where = {
+      customerId: CUSTOMER_ID,
+      createdAt: { gte: startDate, lte: undefined },
+    };
+    expect(count).toHaveBeenCalledWith({ where });
+    expect(findMany).toHaveBeenCalledWith({
+      where,
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+      skip: 40,
+      take: 20,
+    });
+    expect(result.getValue().total).toBe(41);
+    expect(result.getValue().items).toHaveLength(1);
+    expect(result.getValue().items[0].id).toBe(SALE_ID);
+  });
+
+  it('findPage: página o tamaño inválidos y UUID inválido -> VALIDATION sin consultar', async () => {
+    const findMany = jest.fn();
+    const count = jest.fn();
+    const repository = new PrismaSaleRepository({
+      sale: { findMany, count },
+    } as unknown as PrismaService);
+
+    for (const [filters, page] of [
+      [{}, { page: 0, pageSize: 10 }],
+      [{}, { page: 1.5, pageSize: 10 }],
+      [{}, { page: 1, pageSize: 0 }],
+      [{}, { page: 1, pageSize: 101 }],
+      [{ customerId: 'x' }, { page: 1, pageSize: 10 }],
+    ] as const) {
+      const result = await repository.findPage(filters, page);
+      expect(result.getError().code).toBe('VALIDATION');
+    }
+    expect(findMany).not.toHaveBeenCalled();
+    expect(count).not.toHaveBeenCalled();
+  });
+});
+
+describe('PrismaSaleRepository.update', () => {
+  it('persiste los datos de cancelación (status, cancelledAt, cancelledById, cancellationReason)', async () => {
+    const cancelledAt = new Date('2026-11-14T15:00:00.000Z');
+    const update = jest.fn(
+      async ({ data }: { data: Record<string, unknown> }) => ({
+        id: SALE_ID,
+        cashRegisterId: CASH_ID,
+        userId: USER_ID,
+        customerId: CUSTOMER_ID,
+        paymentType: 'INSTALLMENTS',
+        total: 100_000,
+        pendingBalance: 70_000,
+        status: data.status,
+        createdAt: new Date('2026-11-14T10:00:00.000Z'),
+        updatedAt: cancelledAt,
+        cancelledAt: data.cancelledAt ?? null,
+        cancelledById: data.cancelledById ?? null,
+        cancellationReason: data.cancellationReason ?? null,
+      }),
+    );
+    const repository = new PrismaSaleRepository({
+      sale: { update },
+    } as unknown as PrismaService);
+
+    const persisted = Sale.fromPersistence({
+      id: SALE_ID,
+      cashRegisterId: CASH_ID,
+      userId: USER_ID,
+      customerId: CUSTOMER_ID,
+      paymentType: PaymentTypeEnum.INSTALLMENTS,
+      total: 100_000,
+      pendingBalance: 70_000,
+      status: SaleStatusEnum.PENDING,
+      createdAt: new Date('2026-11-14T10:00:00.000Z'),
+      updatedAt: new Date('2026-11-14T10:00:00.000Z'),
+      cancelledAt: null,
+      cancelledById: null,
+      cancellationReason: null,
+    });
+    const cancelled = persisted
+      .cancel({
+        cancelledById: USER_ID,
+        reason: 'Cliente desistió',
+        cancelledAt,
+      })
+      .getValue();
+
+    const result = await repository.update(cancelled);
+
+    const data = update.mock.calls[0][0].data;
+    expect(data).toMatchObject({
+      status: SaleStatusEnum.CANCELLED,
+      pendingBalance: 70_000,
+      cancelledAt,
+      cancelledById: USER_ID,
+      cancellationReason: 'Cliente desistió',
+    });
+    const saved = result.getValue();
+    expect(saved.isCancelled()).toBe(true);
+    expect(saved.cancelledById).toBe(USER_ID);
+    expect(saved.cancellationReason).toBe('Cliente desistió');
+    expect(saved.cancelledAt).toEqual(cancelledAt);
+  });
+});

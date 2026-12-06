@@ -1,5 +1,5 @@
 export interface CreateAdjustmentInventoryMovementInput {
   productId: string;
-  saleId?: string;
-  quantity: number;
+  /** Stock final deseado (conteo físico). Puede ser cero. */
+  targetStock: number;
 }

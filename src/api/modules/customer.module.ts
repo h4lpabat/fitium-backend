@@ -14,15 +14,8 @@ import { PrismaMembershipPlanRepository } from 'src/infrastructure/persistence/p
 
 @Module({
   imports: [PrismaModule],
+  // Repositories come from the global PrismaModule (shared instances).
   providers: [
-    {
-      provide: PrismaSaleRepository,
-      useClass: PrismaSaleRepository,
-    },
-    {
-      provide: PrismaMembershipRepository,
-      useClass: PrismaMembershipRepository,
-    },
     {
       provide: CreateCustomerUseCase,
       useFactory: (customerRepository: PrismaCustomerRepository) => {

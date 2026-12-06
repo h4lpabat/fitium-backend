@@ -158,6 +158,16 @@ describe('UpdateCustomerUseCase', () => {
     expect(repository.updatedCustomers).toHaveLength(0);
   });
 
+  it('fails with VALIDATION when an empty name is sent instead of ignoring it', async () => {
+    const { repository, useCase } = buildScenario();
+
+    const result = await useCase.execute(CUSTOMER_ID, { firstName: '' });
+
+    expect(result.isFailure()).toBe(true);
+    expect(result.getError().kind).toBe('VALIDATION');
+    expect(repository.updatedCustomers).toHaveLength(0);
+  });
+
   it('fails with VALIDATION when the repository rejects the id', async () => {
     const { repository, useCase } = buildScenario();
     jest

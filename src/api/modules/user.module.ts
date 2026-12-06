@@ -1,6 +1,8 @@
 import { Module } from '@nestjs/common';
 import { ConfigModule, ConfigService } from '@nestjs/config';
 import { JwtModule } from '@nestjs/jwt';
+import { AppLogger } from 'src/application/shared/app-logger';
+import { deriveLoginFingerprintKey } from 'src/application/use-cases/auth/login-fingerprint';
 import { LoginUseCase } from 'src/application/use-cases/auth/login.use-case';
 import { RefreshTokenUseCase } from 'src/application/use-cases/auth/refresh-token.use-case';
 import { RegisterAdminUseCase } from 'src/application/use-cases/auth/register-admin.use-case';
@@ -13,6 +15,22 @@ import { PrismaModule } from 'src/prisma/prisma.module';
 import { UserController } from '../controllers/user.controller';
 import { ChangeUserStatusUseCase } from 'src/application/use-cases/user/change-user-status.use-case';
 import { LogoutUseCase } from 'src/application/use-cases/auth/logout.use-case';
+
+/**
+ * Clave de las huellas de login de los logs (`auth.login.failed`).
+ * - `LOG_FINGERPRINT_KEY` (si tiene contenido): clave propia. Soporte puede
+ *   calcular la huella de un correo para buscarlo en los logs sin conocer el
+ *   secreto que firma los tokens, y rotar el secreto JWT no cambia las huellas.
+ * - Si no: derivada (HMAC con etiqueta propia) de `JWT_ACCESS_SECRET`, nunca
+ *   el secreto en claro.
+ */
+function resolveLoginFingerprintKey(config: ConfigService): string {
+  const dedicated = config.get<string>('LOG_FINGERPRINT_KEY');
+  if (typeof dedicated === 'string' && dedicated.trim().length > 0) {
+    return dedicated;
+  }
+  return deriveLoginFingerprintKey(config.getOrThrow('JWT_ACCESS_SECRET'));
+}
 
 @Module({
   imports: [
@@ -39,8 +57,9 @@ import { LogoutUseCase } from 'src/application/use-cases/auth/logout.use-case';
       useFactory: (
         userRepository: PrismaUserRepository,
         passwordHasher: BcryptPasswordHasher,
-      ) => new RegisterAdminUseCase(userRepository, passwordHasher),
-      inject: [PrismaUserRepository, BcryptPasswordHasher],
+        logger: AppLogger,
+      ) => new RegisterAdminUseCase(userRepository, passwordHasher, logger),
+      inject: [PrismaUserRepository, BcryptPasswordHasher, AppLogger],
     },
     {
       provide: LoginUseCase,
@@ -48,36 +67,53 @@ import { LogoutUseCase } from 'src/application/use-cases/auth/logout.use-case';
         userRepository: PrismaUserRepository,
         passwordHasher: BcryptPasswordHasher,
         tokenService: TokenService,
-      ) => new LoginUseCase(userRepository, passwordHasher, tokenService),
-      inject: [PrismaUserRepository, BcryptPasswordHasher, TOKEN_SERVICE],
+        logger: AppLogger,
+        config: ConfigService,
+      ) =>
+        new LoginUseCase(
+          userRepository,
+          passwordHasher,
+          tokenService,
+          logger,
+          resolveLoginFingerprintKey(config),
+        ),
+      inject: [
+        PrismaUserRepository,
+        BcryptPasswordHasher,
+        TOKEN_SERVICE,
+        AppLogger,
+        ConfigService,
+      ],
     },
     {
       provide: LogoutUseCase,
-      useFactory: (userRepository: PrismaUserRepository) =>
-        new LogoutUseCase(userRepository),
-      inject: [PrismaUserRepository],
+      useFactory: (userRepository: PrismaUserRepository, logger: AppLogger) =>
+        new LogoutUseCase(userRepository, logger),
+      inject: [PrismaUserRepository, AppLogger],
     },
     {
       provide: RefreshTokenUseCase,
       useFactory: (
         userRepository: PrismaUserRepository,
         tokenService: TokenService,
-      ) => new RefreshTokenUseCase(userRepository, tokenService),
-      inject: [PrismaUserRepository, TOKEN_SERVICE],
+        logger: AppLogger,
+      ) => new RefreshTokenUseCase(userRepository, tokenService, logger),
+      inject: [PrismaUserRepository, TOKEN_SERVICE, AppLogger],
     },
     {
       provide: ChangePasswordUseCase,
       useFactory: (
         userRepository: PrismaUserRepository,
         passwordHasher: BcryptPasswordHasher,
-      ) => new ChangePasswordUseCase(userRepository, passwordHasher),
-      inject: [PrismaUserRepository, BcryptPasswordHasher],
+        logger: AppLogger,
+      ) => new ChangePasswordUseCase(userRepository, passwordHasher, logger),
+      inject: [PrismaUserRepository, BcryptPasswordHasher, AppLogger],
     },
     {
       provide: ChangeUserStatusUseCase,
-      useFactory: (userRepository: PrismaUserRepository) =>
-        new ChangeUserStatusUseCase(userRepository),
-      inject: [PrismaUserRepository],
+      useFactory: (userRepository: PrismaUserRepository, logger: AppLogger) =>
+        new ChangeUserStatusUseCase(userRepository, logger),
+      inject: [PrismaUserRepository, AppLogger],
     },
   ],
   controllers: [UserController],

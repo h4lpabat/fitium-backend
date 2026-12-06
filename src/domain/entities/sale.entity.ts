@@ -7,6 +7,13 @@ export enum PaymentTypeEnum {
   INSTALLMENTS = 'INSTALLMENTS',
 }
 
+/** Medio con el que se recibe un pago (refleja el enum `payment_method`). */
+export enum PaymentMethodEnum {
+  CASH = 'CASH',
+  CARD = 'CARD',
+  TRANSFER = 'TRANSFER',
+}
+
 export enum SaleStatusEnum {
   PAID = 'PAID',
   PENDING = 'PENDING',

@@ -345,8 +345,10 @@ export class User {
   }
 
   /**
-   * Registra un nuevo refresh token (rotación). Reemplaza el anterior para
-   * permitir varios inicios de sesión sin bloquear el último token válido.
+   * Registra un nuevo refresh token (rotación o sesión nueva). Solo existe una
+   * sesión activa por usuario: el login la abre con `revokeTokens()` +
+   * `setRefreshToken()` (versión nueva), y la persistencia atómica la hace
+   * `UserRepository.startSession`.
    */
   setRefreshToken(
     hashedRefreshToken: string,

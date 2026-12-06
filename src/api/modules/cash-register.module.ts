@@ -4,9 +4,12 @@ import { FindAllCashRegisterUseCase } from 'src/application/use-cases/cash-regis
 import { FindOpenCashRegisterUseCase } from 'src/application/use-cases/cash-register/find-open-cash-register.use-case';
 import { PrismaCashRegisterRepository } from 'src/infrastructure/persistence/prisma/prisma-cash-register.repository';
 import { PrismaModule } from 'src/prisma/prisma.module';
+import { AppLogger } from 'src/application/shared/app-logger';
+import { UnitOfWork } from 'src/application/shared/unit-of-work';
 import { CashRegisterController } from '../controllers/cash-register.controller';
 import { CloseCashRegisterUseCase } from 'src/application/use-cases/cash-register/close-cash-register.use-case';
 import { FindByIdCashRegisterUseCase } from 'src/application/use-cases/cash-register/find-by-id-cash-register.use-case';
+import { GetCashRegisterSummaryUseCase } from 'src/application/use-cases/cash-register/get-cash-register-summary.use-case';
 
 @Module({
   imports: [PrismaModule],
@@ -17,15 +20,19 @@ import { FindByIdCashRegisterUseCase } from 'src/application/use-cases/cash-regi
     },
     {
       provide: OpenCashRegisterUseCase,
-      useFactory: (cashRegisterRepository: PrismaCashRegisterRepository) =>
-        new OpenCashRegisterUseCase(cashRegisterRepository),
-      inject: [PrismaCashRegisterRepository],
+      useFactory: (
+        cashRegisterRepository: PrismaCashRegisterRepository,
+        logger: AppLogger,
+      ) => new OpenCashRegisterUseCase(cashRegisterRepository, logger),
+      inject: [PrismaCashRegisterRepository, AppLogger],
     },
     {
       provide: CloseCashRegisterUseCase,
-      useFactory: (cashRegisterRepository: PrismaCashRegisterRepository) =>
-        new CloseCashRegisterUseCase(cashRegisterRepository),
-      inject: [PrismaCashRegisterRepository],
+      // El cierre (UPDATE condicional + SUM + expectedAmount) va en una
+      // transacción: usa el UnitOfWork global de PrismaModule.
+      useFactory: (unitOfWork: UnitOfWork, logger: AppLogger) =>
+        new CloseCashRegisterUseCase(unitOfWork, logger),
+      inject: [UnitOfWork, AppLogger],
     },
     {
       provide: FindAllCashRegisterUseCase,
@@ -37,6 +44,12 @@ import { FindByIdCashRegisterUseCase } from 'src/application/use-cases/cash-regi
       provide: FindByIdCashRegisterUseCase,
       useFactory: (cashRegisterRepository: PrismaCashRegisterRepository) =>
         new FindByIdCashRegisterUseCase(cashRegisterRepository),
+      inject: [PrismaCashRegisterRepository],
+    },
+    {
+      provide: GetCashRegisterSummaryUseCase,
+      useFactory: (cashRegisterRepository: PrismaCashRegisterRepository) =>
+        new GetCashRegisterSummaryUseCase(cashRegisterRepository),
       inject: [PrismaCashRegisterRepository],
     },
     {

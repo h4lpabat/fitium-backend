@@ -1,35 +1,35 @@
+import { z } from 'zod';
 import {
-  IsInt,
-  IsNumber,
-  IsOptional,
-  IsString,
-  MaxLength,
-  MinLength,
-} from 'class-validator';
+  PlanDurationDaysSchema,
+  PlanDurationMonthsSchema,
+  PlanNameSchema,
+  PlanPriceSchema,
+} from './create-membership-plan.request';
 
-export abstract class UpdateMembershipPlanRequestDto {
-  @IsOptional()
-  @IsString({
-    message: 'El nombre debe ser una cadena',
+/**
+ * PATCH parcial: todos los campos son opcionales, pero se exige al menos uno.
+ * La duración (días XOR meses) sigue siendo excluyente cuando se envía.
+ */
+export const UpdateMembershipPlanSchema = z
+  .object({
+    name: PlanNameSchema.optional(),
+    durationDays: PlanDurationDaysSchema.optional(),
+    durationMonths: PlanDurationMonthsSchema.optional(),
+    price: PlanPriceSchema.optional(),
   })
-  @MinLength(3, {
-    message: 'El nombre debe tener al menos 3 caracteres',
+  .refine((data) => Object.values(data).some((value) => value !== undefined), {
+    message:
+      'Debes enviar al menos uno de estos campos: name, durationDays, durationMonths o price',
   })
-  @MaxLength(50, {
-    message: 'El nombre debe tener máximo 50 caracteres',
-  })
-  name: string;
+  .refine(
+    (data) =>
+      data.durationDays === undefined || data.durationMonths === undefined,
+    {
+      message: 'El plan debe tener duración en días o en meses, no ambas',
+      path: ['durationMonths'],
+    },
+  );
 
-  @IsOptional()
-  @IsNumber({})
-  durationDays: number;
-
-  @IsOptional()
-  @IsInt({
-    message: 'El precio debe ser un número entero en pesos, sin centavos',
-  })
-  price: number;
-
-  @IsOptional()
-  description?: string;
-}
+export type UpdateMembershipPlanRequestDto = z.infer<
+  typeof UpdateMembershipPlanSchema
+>;

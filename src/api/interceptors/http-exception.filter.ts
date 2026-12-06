@@ -4,7 +4,7 @@ import {
   ExceptionFilter,
   HttpException,
   HttpStatus,
-  Logger,
+  Injectable,
 } from '@nestjs/common';
 import { Request, Response } from 'express';
 import {
@@ -15,6 +15,7 @@ import {
   fromDomainError,
   fromRepositoryError,
 } from 'src/application/errors/error.mapper';
+import { AppLogger } from 'src/application/shared/app-logger';
 import { ApiResponse } from 'src/application/shared/response';
 import { DomainError } from 'src/domain/errors/domain.error';
 import { RepositoryError } from 'src/domain/errors/repository.error';
@@ -36,12 +37,24 @@ interface ResolvedError {
   code: string;
   message: string;
   details?: unknown;
-  logMessage: string;
 }
 
+/**
+ * Filtro global (registrado por DI con APP_FILTER en AppModule). Traduce
+ * cualquier excepción al contrato `ApiResponse` y registra los 5xx como
+ * `http.server_error` con el error original (código, stack y causa). Los
+ * 4xx no se registran aquí: ya los cubre el log de acceso
+ * (`http.request.completed`, nivel warn).
+ *
+ * Es la ÚNICA línea de nivel error de un 5xx (alertas: contar
+ * `http.server_error`): el log de acceso de un 5xx va en warn y los eventos
+ * `*.failed` de los casos de uso van en warn sin el error (su stack está aquí,
+ * con el mismo requestId).
+ */
+@Injectable()
 @Catch()
 export class AllExceptionsFilter implements ExceptionFilter {
-  private readonly logger = new Logger(AllExceptionsFilter.name);
+  constructor(private readonly logger: AppLogger) {}
 
   catch(exception: unknown, host: ArgumentsHost) {
     const ctx = host.switchToHttp();
@@ -52,8 +65,14 @@ export class AllExceptionsFilter implements ExceptionFilter {
 
     if (resolved.statusCode >= HttpStatus.INTERNAL_SERVER_ERROR) {
       this.logger.error(
-        `[${resolved.code}] ${resolved.logMessage}`,
-        exception instanceof Error ? exception.stack : undefined,
+        'http.server_error',
+        {
+          method: request.method,
+          path: pathWithoutQuery(request.originalUrl ?? request.url),
+          statusCode: resolved.statusCode,
+          code: resolved.code,
+        },
+        exception,
       );
     }
 
@@ -90,15 +109,12 @@ export class AllExceptionsFilter implements ExceptionFilter {
       return this.fromHttpException(exception);
     }
 
-    // Bugs no controlados: nunca exponer el mensaje interno.
-    const error =
-      exception instanceof Error ? exception : new Error(String(exception));
-
+    // Bugs no controlados: nunca exponer el mensaje interno (se registra
+    // completo en el log).
     return {
       statusCode: HttpStatus.INTERNAL_SERVER_ERROR,
       code: 'INTERNAL_ERROR',
       message: INTERNAL_MESSAGE,
-      logMessage: error.message,
     };
   }
 
@@ -110,7 +126,6 @@ export class AllExceptionsFilter implements ExceptionFilter {
       code: error.code,
       message: isInternal ? INTERNAL_MESSAGE : error.message,
       details: isInternal ? undefined : error.details,
-      logMessage: error.message,
     };
   }
 
@@ -172,7 +187,10 @@ export class AllExceptionsFilter implements ExceptionFilter {
       code,
       message,
       details,
-      logMessage: message,
     };
   }
+}
+
+function pathWithoutQuery(url: string | undefined): string {
+  return (url ?? '').split('?')[0];
 }

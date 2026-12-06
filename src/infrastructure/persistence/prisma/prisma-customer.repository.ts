@@ -256,7 +256,7 @@ export class PrismaCustomerRepository implements CustomerRepository {
       return Result.ok(this.toDomain(record));
     } catch (error) {
       return Result.fail(
-        RepositoryError.validation(
+        RepositoryError.unknown(
           'Los datos almacenados del producto no son válidos',
           {
             cause: error,

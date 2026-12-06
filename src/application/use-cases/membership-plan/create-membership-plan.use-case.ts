@@ -5,6 +5,10 @@ import { ApplicationError } from 'src/application/errors/application.error';
 import { Result } from 'src/shared/result';
 import { MembershipPlan } from 'src/domain/entities/membership-plan.entity';
 import { MembershipPlanMapper } from 'src/application/mappers/membership-plan.mapper';
+import {
+  fromDomainError,
+  fromRepositoryError,
+} from 'src/application/errors/error.mapper';
 
 export class CreateMembershipPlanUseCase {
   constructor(private membershipPlanRepository: MembershipPlanRepository) {}
@@ -20,9 +24,7 @@ export class CreateMembershipPlanUseCase {
     });
 
     if (planResult.isFailure()) {
-      return Result.fail(
-        ApplicationError.infrastructure(planResult.getError().message),
-      );
+      return Result.fail(fromDomainError(planResult.getError()));
     }
 
     const plan = planResult.getValue();
@@ -30,9 +32,7 @@ export class CreateMembershipPlanUseCase {
     const saved = await this.membershipPlanRepository.create(plan);
 
     if (saved.isFailure()) {
-      return Result.fail(
-        new ApplicationError(saved.getError().message, 'CONFLICT'),
-      );
+      return Result.fail(fromRepositoryError(saved.getError()));
     }
 
     return Result.ok(MembershipPlanMapper.toResponseDTO(saved.getValue()));

@@ -5,6 +5,7 @@ import {
   fromRepositoryError,
 } from 'src/application/errors/error.mapper';
 import { AuthErrorCode } from 'src/application/errors/error-codes';
+import { AppLogger } from 'src/application/shared/app-logger';
 import { RegisterAdminInput } from './dtos/register-admin.input';
 import { RegisterAdminOutput } from './dtos/register-admin.output';
 import { UserRepository } from 'src/domain/repositories/user.repository';
@@ -12,11 +13,13 @@ import { User } from 'src/domain/entities/user.entity';
 import { UserMapper } from 'src/application/mappers/user.mapper';
 import { PasswordHasher } from 'src/domain/services/password-hasher.service';
 import { Password } from 'src/domain/value-objects/password.vo';
+import { logSafely } from 'src/application/shared/log-safely';
 
 export class RegisterAdminUseCase {
   constructor(
     private readonly _userRepository: UserRepository,
     private readonly _passwordHasher: PasswordHasher,
+    private readonly _logger: AppLogger,
   ) {}
 
   async execute(
@@ -99,6 +102,14 @@ export class RegisterAdminUseCase {
       return Result.fail(fromRepositoryError(error));
     }
 
-    return Result.ok(UserMapper.toResponseDTO(createdResult.getValue()));
+    const created = createdResult.getValue();
+
+    // Solo el id: nada de nombre ni correo (datos personales). El actor que
+    // registra lo añade el logger desde el contexto de la petición.
+    logSafely(this._logger, 'info', 'user.admin.registered', () => ({
+      targetUserId: created.id,
+    }));
+
+    return Result.ok(UserMapper.toResponseDTO(created));
   }
 }

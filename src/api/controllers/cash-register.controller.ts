@@ -13,6 +13,8 @@ import { CurrentUser } from '../decorators/current-user.decorator';
 import { unwrap } from '../shared/unwrap';
 import { ZodValidationPipe } from 'nestjs-zod';
 import { FindByIdCashRegisterUseCase } from 'src/application/use-cases/cash-register/find-by-id-cash-register.use-case';
+import { IdParamSchema } from '../dtos/shared/id';
+import { GetCashRegisterSummaryUseCase } from 'src/application/use-cases/cash-register/get-cash-register-summary.use-case';
 
 @Controller('cash-registers')
 export class CashRegisterController {
@@ -22,6 +24,7 @@ export class CashRegisterController {
     private readonly findAllCashRegisterUseCase: FindAllCashRegisterUseCase,
     private readonly findOpenCashRegisterUseCase: FindOpenCashRegisterUseCase,
     private readonly findByIdCashRegisterUseCase: FindByIdCashRegisterUseCase,
+    private readonly getCashRegisterSummaryUseCase: GetCashRegisterSummaryUseCase,
   ) {}
 
   @Post()
@@ -39,19 +42,32 @@ export class CashRegisterController {
     return unwrap(await this.findOpenCashRegisterUseCase.execute());
   }
 
+  // Debe declararse antes de ':id/summary' para que 'open' no se tome como id.
+  @Get('open/summary')
+  async openSummary() {
+    return unwrap(await this.getCashRegisterSummaryUseCase.executeOpen());
+  }
+
+  @Get(':id/summary')
+  async summary(@Param('id', new ZodValidationPipe(IdParamSchema)) id: string) {
+    return unwrap(await this.getCashRegisterSummaryUseCase.execute(id));
+  }
+
   @Get()
   async findAll() {
     return unwrap(await this.findAllCashRegisterUseCase.execute());
   }
 
   @Get(':id')
-  async findById(@Param('id') cashId: string) {
+  async findById(
+    @Param('id', new ZodValidationPipe(IdParamSchema)) cashId: string,
+  ) {
     return unwrap(await this.findByIdCashRegisterUseCase.execute(cashId));
   }
 
   @Patch('close/:id')
   async close(
-    @Param('id') id: string,
+    @Param('id', new ZodValidationPipe(IdParamSchema)) id: string,
     @Body(new ZodValidationPipe(CloseCashRegisterSchema))
     request: CloseCashRegisterRequestDto,
     @CurrentUser('sub') userId: string,

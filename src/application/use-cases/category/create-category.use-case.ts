@@ -5,6 +5,10 @@ import { CreateCategoryOutput } from './dtos/create-category.output';
 import { ApplicationError } from 'src/application/errors/application.error';
 import { Category } from 'src/domain/entities/category.entity';
 import { CategoryMapper } from 'src/application/mappers/category.mapper';
+import {
+  fromDomainError,
+  fromRepositoryError,
+} from 'src/application/errors/error.mapper';
 
 export class CreateCategoryUseCase {
   constructor(private readonly _categoryRepository: CategoryRepository) {}
@@ -15,9 +19,7 @@ export class CreateCategoryUseCase {
     const categoryDomain = Category.create({ name: input.name });
 
     if (categoryDomain.isFailure()) {
-      return Result.fail(
-        new ApplicationError(categoryDomain.getError().message, 'CONFLICT'),
-      );
+      return Result.fail(fromDomainError(categoryDomain.getError()));
     }
 
     const category = await this._categoryRepository.create(
@@ -25,9 +27,7 @@ export class CreateCategoryUseCase {
     );
 
     if (category.isFailure()) {
-      return Result.fail(
-        new ApplicationError(category.getError().message, 'CONFLICT'),
-      );
+      return Result.fail(fromRepositoryError(category.getError()));
     }
 
     return Result.ok(CategoryMapper.toResponseDTO(category.getValue()));

@@ -102,7 +102,7 @@ function buildRepositories() {
   } as unknown as jest.Mocked<SaleRepository>;
 
   const membershipRepository = {
-    findAllByMemberId: jest.fn(),
+    findAll: jest.fn(),
   } as unknown as jest.Mocked<MembershipRepository>;
 
   const membershipPlanRepository = {
@@ -169,7 +169,7 @@ describe('GetCustomerHistoryUseCase', () => {
     repositories.saleRepository.findAll.mockResolvedValue(
       Result.ok([olderSale, newerSale, cancelledSale]),
     );
-    repositories.membershipRepository.findAllByMemberId.mockResolvedValue(
+    repositories.membershipRepository.findAll.mockResolvedValue(
       Result.ok([expiredMembership, currentMembership]),
     );
     repositories.membershipPlanRepository.findById.mockResolvedValue(
@@ -211,6 +211,9 @@ describe('GetCustomerHistoryUseCase', () => {
     expect(repositories.saleRepository.findAll).toHaveBeenCalledWith({
       customerId: CUSTOMER_ID,
     });
+    expect(repositories.membershipRepository.findAll).toHaveBeenCalledWith({
+      customerId: CUSTOMER_ID,
+    });
   });
 
   it('returns a null current membership when none is active', async () => {
@@ -220,7 +223,7 @@ describe('GetCustomerHistoryUseCase', () => {
       Result.ok(buildCustomer()),
     );
     repositories.saleRepository.findAll.mockResolvedValue(Result.ok([]));
-    repositories.membershipRepository.findAllByMemberId.mockResolvedValue(
+    repositories.membershipRepository.findAll.mockResolvedValue(
       Result.ok([
         buildMembership({
           id: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
@@ -277,7 +280,7 @@ describe('GetCustomerHistoryUseCase', () => {
         Result.ok(buildCustomer()),
       );
       repositories.saleRepository.findAll.mockResolvedValue(Result.ok([]));
-      repositories.membershipRepository.findAllByMemberId.mockResolvedValue(
+      repositories.membershipRepository.findAll.mockResolvedValue(
         Result.ok([membership]),
       );
       repositories.membershipPlanRepository.findById.mockResolvedValue(

@@ -8,6 +8,12 @@ export type TokenType = 'access' | 'refresh';
 
 export interface TokenPayload extends TokenSubject {
   typ: TokenType;
+  /**
+   * Identificador único del token. Obligatorio en los refresh tokens: garantiza
+   * que dos refresh emitidos para el mismo usuario nunca sean idénticos (y por
+   * tanto tampoco su hash).
+   */
+  jti?: string;
   iat?: number;
   exp?: number;
 }

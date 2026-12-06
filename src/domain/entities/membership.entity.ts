@@ -1,4 +1,5 @@
 import { Result } from 'src/shared/result';
+import { bogotaToday } from 'src/shared/bogota-date';
 import { MembershipStatusEnum } from '../enums/membership-status.enum';
 import { DomainError } from '../errors/domain.error';
 
@@ -206,7 +207,8 @@ export class Membership {
    * `endDate` exclusiva:
    * - 7 días desde 2026-10-13 → 2026-10-20 (activa del 13 al 19).
    * - 1 mes desde 2026-10-13 → 2026-11-13 (activa del 13-oct al 12-nov).
-   * - 1 mes desde 2026-01-31 → 2026-02-28 (se ajusta al último día del mes).
+   * - 1 mes desde 2026-01-31 → 2026-03-01 (el día 31 no existe en febrero:
+   *   fin exclusivo el 1 del mes siguiente, cubre hasta el 28/29-feb).
    */
   private static calculateEndDate(
     startDate: Date,
@@ -225,10 +227,12 @@ export class Membership {
 
     endDate.setUTCMonth(endDate.getUTCMonth() + months);
 
-    // Si el mes destino tiene menos días (31 ene + 1 mes), setUTCMonth
-    // desborda al mes siguiente. Volver al último día del mes correcto.
+    // Si el mes destino no tiene el día de inicio (31 ene + 1 mes), setUTCMonth
+    // desborda (como mucho 3 días) al mes siguiente. Como `endDate` es
+    // exclusiva, el fin es el día 1 de ese mes siguiente: el cliente conserva
+    // hasta el último día del mes destino (28/29-feb) y no pierde días.
     if (endDate.getUTCDate() < originalDay) {
-      endDate.setUTCDate(0);
+      endDate.setUTCDate(1);
     }
 
     return Membership.toCalendarDate(endDate);
@@ -397,8 +401,11 @@ export class Membership {
   /**
    * Activa si el estado es `ACTIVE` y la fecha está en `[startDate, endDate)`.
    * Un `atDate` inválido devuelve `false` (nunca lanza).
+   *
+   * `atDate` es un día de calendario a las 00:00Z (`bogotaToday()`); si se
+   * omite, se usa el día actual de Bogotá, no el día UTC.
    */
-  isActive(atDate: Date = new Date()): boolean {
+  isActive(atDate: Date = bogotaToday()): boolean {
     if (this._status !== MembershipStatusEnum.ACTIVE) {
       return false;
     }
@@ -416,7 +423,7 @@ export class Membership {
   }
 
   /** Días completos restantes hasta `endDate` (exclusiva). Nunca negativo. */
-  getRemainingDays(atDate: Date = new Date()): number {
+  getRemainingDays(atDate: Date = bogotaToday()): number {
     if (!this.isActive(atDate)) {
       return 0;
     }

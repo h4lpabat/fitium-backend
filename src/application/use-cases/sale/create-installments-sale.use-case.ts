@@ -1,102 +1,93 @@
 import { ApplicationError } from 'src/application/errors/application.error';
-import { SaleMapper } from 'src/application/mappers/sale.mapper';
+import { SaleErrorCode } from 'src/application/errors/sale-error-codes';
+import { AppLogger } from 'src/application/shared/app-logger';
+import { UnitOfWork } from 'src/application/shared/unit-of-work';
 import {
+  PaymentMethodEnum,
   PaymentTypeEnum,
-  Sale,
   SaleStatusEnum,
 } from 'src/domain/entities/sale.entity';
-import { CashRegisterRepository } from 'src/domain/repositories/cash-register.repository';
-import { CustomerRepository } from 'src/domain/repositories/customer.repository';
-import { SaleRepository } from 'src/domain/repositories/sale.repository';
-import { UserRepository } from 'src/domain/repositories/user.repository';
 import { Result } from 'src/shared/result';
-import { CreateSaleInput } from './dtos/create-sale.input';
+import { CreateInstallmentsSaleInput } from './dtos/create-sale.input';
 import { CreateSaleOutput } from './dtos/create-sale.output';
+import { registerSale } from './register-sale';
 
+/**
+ * Venta a plazos: cliente obligatorio; el abono inicial es opcional y, si se
+ * envía, debe ser MENOR que el total calculado por el servidor (si cubre todo,
+ * es una venta de contado). `pendingBalance = total - abono`, estado PENDING.
+ */
 export class CreateInstallmentsSaleUseCase {
   constructor(
-    private readonly saleRepository: SaleRepository,
-    private readonly cashRegisterRepository: CashRegisterRepository,
-    private readonly userRepository: UserRepository,
-    private readonly customerRepository: CustomerRepository,
+    private readonly unitOfWork: UnitOfWork,
+    private readonly logger: AppLogger,
+    private readonly clock: () => Date = () => new Date(),
   ) {}
 
   async execute(
     userId: string,
-    input: CreateSaleInput,
+    input: CreateInstallmentsSaleInput,
   ): Promise<Result<CreateSaleOutput, ApplicationError>> {
-    const userResult = await this.userRepository.findById(userId);
-
-    if (userResult.isFailure()) {
+    if (
+      typeof input.customerId !== 'string' ||
+      input.customerId.trim().length === 0
+    ) {
       return Result.fail(
-        ApplicationError.infrastructure(userResult.getError().message),
+        ApplicationError.validation(
+          'Una venta a plazos requiere un cliente (customerId)',
+        ),
       );
     }
 
-    const user = userResult.getValue();
+    const initialPayment = input.initialPayment;
+    const method = initialPayment?.method as PaymentMethodEnum | undefined;
 
-    if (user === null) {
-      return Result.fail(ApplicationError.notFound('Usuario no encontrado'));
-    }
-
-    const cashResult = await this.cashRegisterRepository.findById(
-      input.cashRegisterId,
-    );
-
-    if (cashResult.isFailure()) {
-      return Result.fail(
-        ApplicationError.infrastructure(cashResult.getError().message),
-      );
-    }
-
-    const cash = cashResult.getValue();
-
-    if (cash === null) {
-      return Result.fail(ApplicationError.notFound('Caja no encontrada'));
-    }
-
-    if (input.customerId !== undefined) {
-      const customerResult = await this.customerRepository.findById(
-        input.customerId,
-      );
-
-      if (customerResult.isFailure()) {
+    if (initialPayment !== undefined) {
+      if (!Object.values(PaymentMethodEnum).includes(method)) {
         return Result.fail(
-          ApplicationError.infrastructure(customerResult.getError().message),
+          ApplicationError.validation('El medio de pago no es válido'),
         );
       }
-
-      const customer = customerResult.getValue();
-
-      if (customer === null) {
-        return Result.fail(ApplicationError.notFound('Cliente no encontrado'));
+      if (
+        !Number.isInteger(initialPayment.amount) ||
+        initialPayment.amount <= 0
+      ) {
+        return Result.fail(
+          ApplicationError.validation(
+            'El abono inicial debe ser un entero mayor que cero',
+          ),
+        );
       }
     }
 
-    const saleResult = Sale.create({
+    return registerSale(this.unitOfWork, this.logger, {
+      now: this.clock(),
+      userId,
       cashRegisterId: input.cashRegisterId,
-      userId: user.id,
       customerId: input.customerId,
       paymentType: PaymentTypeEnum.INSTALLMENTS,
-      total: input.total,
-      pendingBalance: input.pendingBalance,
-      status: SaleStatusEnum.PENDING,
+      items: input.items,
+      resolvePayments: (total) => {
+        const paid = initialPayment?.amount ?? 0;
+
+        if (paid >= total) {
+          // Lanza dentro de la transacción (aún sin escrituras) -> rollback.
+          throw ApplicationError.validation(
+            'El abono inicial debe ser menor que el total; si se paga todo, registra una venta de contado',
+            SaleErrorCode.INITIAL_PAYMENT_NOT_LESS_THAN_TOTAL,
+            { total, initialPayment: paid },
+          );
+        }
+
+        return {
+          status: SaleStatusEnum.PENDING,
+          pendingBalance: total - paid,
+          payments:
+            initialPayment === undefined
+              ? []
+              : [{ amount: paid, method: method as PaymentMethodEnum }],
+        };
+      },
     });
-
-    if (saleResult.isFailure()) {
-      return Result.fail(
-        ApplicationError.validation(saleResult.getError().message),
-      );
-    }
-
-    const sale = saleResult.getValue();
-
-    const saved = await this.saleRepository.create(sale);
-
-    if (saved.isFailure()) {
-      return Result.fail(ApplicationError.validation(saved.getError().message));
-    }
-
-    return Result.ok(SaleMapper.toResponseDTO(saved.getValue()));
   }
 }

@@ -3,6 +3,7 @@ import { Result } from 'src/shared/result';
 import { CreateMembershipPlanOutput } from './dtos/create-membership-plan.output';
 import { ApplicationError } from 'src/application/errors/application.error';
 import { MembershipPlanMapper } from 'src/application/mappers/membership-plan.mapper';
+import { fromRepositoryError } from 'src/application/errors/error.mapper';
 
 export class FindAllMembershipPlanUseCase {
   constructor(private _membershipPlanRepository: MembershipPlanRepository) {}
@@ -13,9 +14,7 @@ export class FindAllMembershipPlanUseCase {
     const result = await this._membershipPlanRepository.findAll();
 
     if (result.isFailure()) {
-      return Result.fail(
-        new ApplicationError(result.getError().message, 'CONFLICT'),
-      );
+      return Result.fail(fromRepositoryError(result.getError()));
     }
 
     const plans = result.getValue();

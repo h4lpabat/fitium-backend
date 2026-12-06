@@ -1,75 +1,52 @@
 import { Module } from '@nestjs/common';
 import { PrismaModule } from 'src/prisma/prisma.module';
-import { PrismaSaleRepository } from 'src/infrastructure/persistence/prisma/prisma-sale.repository';
+import { AppLogger } from 'src/application/shared/app-logger';
+import { UnitOfWork } from 'src/application/shared/unit-of-work';
+import { CancelSaleUseCase } from 'src/application/use-cases/sale/cancel-sale.use-case';
 import { CreateCashSaleUseCase } from 'src/application/use-cases/sale/create-cash-sale.use-case';
-import { PrismaCashRegisterRepository } from 'src/infrastructure/persistence/prisma/prisma-cash-register.repository';
-import { PrismaUserRepository } from 'src/infrastructure/persistence/prisma/prisma-user.repository';
-import { PrismaCustomerRepository } from 'src/infrastructure/persistence/prisma/prisma-customer.repository';
-import { SaleController } from '../controllers/sale.controller';
 import { CreateInstallmentsSaleUseCase } from 'src/application/use-cases/sale/create-installments-sale.use-case';
+import { FindAllSalesUseCase } from 'src/application/use-cases/sale/find-all-sales.use-case';
+import { FindByIdSaleUseCase } from 'src/application/use-cases/sale/find-by-id-sale.use-case';
+import { SaleController } from '../controllers/sale.controller';
 
+/**
+ * Las ventas se registran en una sola transacción (UnitOfWork): los
+ * repositorios transaccionales (venta, caja, producto, movimientos, usuario,
+ * cliente, plan, membresía) los provee PrismaModule (global). AppLogger lo
+ * provee LoggingModule (global).
+ */
 @Module({
   imports: [PrismaModule],
   providers: [
     {
-      provide: PrismaSaleRepository,
-      useClass: PrismaSaleRepository,
-    },
-    {
-      provide: PrismaCashRegisterRepository,
-      useClass: PrismaCashRegisterRepository,
-    },
-    {
-      provide: PrismaUserRepository,
-      useClass: PrismaUserRepository,
-    },
-    {
-      provide: PrismaCustomerRepository,
-      useClass: PrismaCustomerRepository,
-    },
-    {
       provide: CreateCashSaleUseCase,
-      useFactory: (
-        saleRepository: PrismaSaleRepository,
-        cashRegisterRepository: PrismaCashRegisterRepository,
-        userRepository: PrismaUserRepository,
-        customerRepository: PrismaCustomerRepository,
-      ) => {
-        return new CreateCashSaleUseCase(
-          saleRepository,
-          cashRegisterRepository,
-          userRepository,
-          customerRepository,
-        );
-      },
-      inject: [
-        PrismaSaleRepository,
-        PrismaCashRegisterRepository,
-        PrismaUserRepository,
-        PrismaCustomerRepository,
-      ],
+      useFactory: (unitOfWork: UnitOfWork, logger: AppLogger) =>
+        new CreateCashSaleUseCase(unitOfWork, logger),
+      inject: [UnitOfWork, AppLogger],
     },
     {
       provide: CreateInstallmentsSaleUseCase,
-      useFactory: (
-        saleRepository: PrismaSaleRepository,
-        cashRegisterRepository: PrismaCashRegisterRepository,
-        userRepository: PrismaUserRepository,
-        customerRepository: PrismaCustomerRepository,
-      ) => {
-        return new CreateInstallmentsSaleUseCase(
-          saleRepository,
-          cashRegisterRepository,
-          userRepository,
-          customerRepository,
-        );
-      },
-      inject: [
-        PrismaSaleRepository,
-        PrismaCashRegisterRepository,
-        PrismaUserRepository,
-        PrismaCustomerRepository,
-      ],
+      useFactory: (unitOfWork: UnitOfWork, logger: AppLogger) =>
+        new CreateInstallmentsSaleUseCase(unitOfWork, logger),
+      inject: [UnitOfWork, AppLogger],
+    },
+    {
+      provide: FindAllSalesUseCase,
+      useFactory: (unitOfWork: UnitOfWork) =>
+        new FindAllSalesUseCase(unitOfWork),
+      inject: [UnitOfWork],
+    },
+    {
+      provide: FindByIdSaleUseCase,
+      useFactory: (unitOfWork: UnitOfWork) =>
+        new FindByIdSaleUseCase(unitOfWork),
+      inject: [UnitOfWork],
+    },
+    {
+      provide: CancelSaleUseCase,
+      useFactory: (unitOfWork: UnitOfWork, logger: AppLogger) =>
+        new CancelSaleUseCase(unitOfWork, logger),
+      inject: [UnitOfWork, AppLogger],
     },
   ],
   controllers: [SaleController],

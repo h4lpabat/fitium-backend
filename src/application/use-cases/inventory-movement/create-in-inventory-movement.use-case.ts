@@ -3,6 +3,7 @@ import {
   fromDomainError,
   fromRepositoryError,
 } from 'src/application/errors/error.mapper';
+import { InventoryErrorCode } from 'src/application/errors/inventory-error-codes';
 import {
   InventoryMovement,
   InventoryMovementTypeEnum,
@@ -11,10 +12,29 @@ import { Result } from 'src/shared/result';
 import { CreateInInventoryMovementInput } from './dtos/create-in-inventory-movement.input';
 import { CreateInventoryMovementOutput } from './dtos/create-inventory-movement.output';
 import { InventoryMovementMapper } from 'src/application/mappers/inventory-movement.mapper';
+import { AppLogger } from 'src/application/shared/app-logger';
 import { UnitOfWork } from 'src/application/shared/unit-of-work';
+import { applyStockDelta } from './apply-stock-delta';
+import { logSafely } from 'src/application/shared/log-safely';
 
+/**
+ * Entrada de inventario (compra, reposición). Suma `quantity` al stock con
+ * un UPDATE atómico y registra el movimiento IN en la misma transacción.
+ *
+ * Logs (después de confirmar o fallar la transacción):
+ * - `inventory.stock_in.registered` (info). `observedStock` es el stock leído
+ *   dentro de la transacción ANTES del UPDATE (sin bloqueo de fila) y
+ *   `expectedStockAfter = observedStock + quantity`: si otra operación cambió
+ *   el stock entre la lectura y el UPDATE, el stock final real puede diferir.
+ *   Por eso no se llaman `stockBefore/stockAfter`.
+ * - `inventory.stock_in.failed` (error) en fallos 5xx, con el error original.
+ * 400/404 no se registran (los cubre el log de acceso).
+ */
 export class CreateInInventoryMovementUseCase {
-  constructor(private readonly unitOfWork: UnitOfWork) {}
+  constructor(
+    private readonly unitOfWork: UnitOfWork,
+    private readonly logger: AppLogger,
+  ) {}
 
   async execute(
     userId: string,
@@ -63,15 +83,19 @@ export class CreateInInventoryMovementUseCase {
 
         const inventoryMovement = inventoryMovementResult.getValue();
 
-        const updateStockResult = product.increaseStock(
-          inventoryMovement.quantity,
-        );
+        // Validación de dominio (cantidad > 0, tope MAX_STOCK). La entidad
+        // resultante se descarta: la escritura real es el UPDATE atómico.
+        const check = product.increaseStock(inventoryMovement.quantity);
 
-        if (updateStockResult.isFailure()) {
-          throw fromDomainError(updateStockResult.getError());
+        if (check.isFailure()) {
+          throw fromDomainError(check.getError());
         }
 
-        const updateProduct = updateStockResult.getValue();
+        await applyStockDelta(
+          productRepository,
+          product.id,
+          inventoryMovement.quantity,
+        );
 
         const saved =
           await inventoryMovementRepository.create(inventoryMovement);
@@ -80,30 +104,45 @@ export class CreateInInventoryMovementUseCase {
           throw fromRepositoryError(saved.getError());
         }
 
-        const saveProduct = await productRepository.update(updateProduct);
-
-        if (saveProduct.isFailure()) {
-          throw fromRepositoryError(saveProduct.getError());
-        }
-
-        return InventoryMovementMapper.toResponseDTO(saved.getValue());
+        return {
+          output: InventoryMovementMapper.toResponseDTO(saved.getValue()),
+          observedStock: product.stock,
+        };
       },
     );
 
     if (transactionResult.isFailure()) {
-      const error = transactionResult.getError();
-
-      return Result.fail(
-        error instanceof ApplicationError
-          ? error
+      const thrown = transactionResult.getError();
+      const error =
+        thrown instanceof ApplicationError
+          ? thrown
           : ApplicationError.internal(
               'No se pudo registrar el movimiento de inventario',
-              'INVENTORY_MOVEMENT_CREATE_FAILED',
-              error,
-            ),
-      );
+              InventoryErrorCode.MOVEMENT_CREATE_FAILED,
+              thrown,
+            );
+
+      if (error.kind === 'INFRASTRUCTURE' || error.kind === 'INTERNAL') {
+        logSafely(this.logger, 'warn', 'inventory.stock_in.failed', () => ({
+          productId: input.productId,
+          quantity: input.quantity,
+          code: error.code,
+        }));
+      }
+
+      return Result.fail(error);
     }
 
-    return Result.ok(transactionResult.getValue());
+    const { output, observedStock } = transactionResult.getValue();
+
+    logSafely(this.logger, 'info', 'inventory.stock_in.registered', () => ({
+      movementId: output.id,
+      productId: output.productId,
+      quantity: output.quantity,
+      observedStock,
+      expectedStockAfter: observedStock + output.quantity,
+    }));
+
+    return Result.ok(output);
   }
 }

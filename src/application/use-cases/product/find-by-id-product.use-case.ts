@@ -3,6 +3,7 @@ import { Result } from 'src/shared/result';
 import { ProductRepository } from 'src/domain/repositories/product.repository';
 import { CreateProductOutput } from './dtos/create-product.output';
 import { ProductMapper } from 'src/application/mappers/product.mapper';
+import { fromRepositoryError } from 'src/application/errors/error.mapper';
 
 export class FindByIdProductUseCase {
   constructor(private readonly productRepository: ProductRepository) {}
@@ -13,9 +14,7 @@ export class FindByIdProductUseCase {
     const result = await this.productRepository.findById(id);
 
     if (result.isFailure()) {
-      return Result.fail(
-        ApplicationError.infrastructure(result.getError().message),
-      );
+      return Result.fail(fromRepositoryError(result.getError()));
     }
 
     const product = result.getValue();
