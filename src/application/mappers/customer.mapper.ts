@@ -13,21 +13,14 @@ export class CustomerMapper {
       id: customer.id as string,
       firstName: customer.firstName,
       lastName: customer.lastName,
+      email: customer.email ?? null,
+      phone: customer.phone ?? null,
+      status: customer.isActive,
     };
   }
 
   static toResponseFindAllDTO(customer: Customer): FindAllCustomersOutput {
-    if (!customer.isPersisted()) {
-      throw new Error('El cliente no está persistido');
-    }
-
-    return {
-      id: customer.id as string,
-      firstName: customer.firstName,
-      lastName: customer.lastName,
-      email: customer.email ?? null,
-      phone: customer.phone ?? null,
-    };
+    return CustomerMapper.toResponseDTO(customer);
   }
 
   static toHistoryDTO(customer: Customer): CustomerHistoryCustomerOutput {

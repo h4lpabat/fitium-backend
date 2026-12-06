@@ -4,4 +4,5 @@ export interface FindAllCustomersOutput {
   lastName: string;
   email: string | null;
   phone: string | null;
+  status: boolean;
 }

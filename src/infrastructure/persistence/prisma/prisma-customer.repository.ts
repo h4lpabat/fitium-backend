@@ -117,11 +117,7 @@ export class PrismaCustomerRepository implements CustomerRepository {
     let records: PrismaCustomer[];
 
     try {
-      records = await this._client.customer.findMany({
-        where: {
-          isActive: true,
-        },
-      });
+      records = await this._client.customer.findMany();
     } catch (error) {
       return this.failure(error, 'Error obteniendo los clientes', {
         entity: CUSTOMER_ENTITY,
