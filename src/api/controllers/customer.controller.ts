@@ -55,15 +55,7 @@ export class CustomerController {
 
   @Get(':id')
   async findById(@Param('id') id: string) {
-    const customer = await this.findByIdCustomerUseCase.execute(id);
-
-    if (customer.isFailure()) {
-      throw new BadRequestException(
-        customer.getError()?.message ?? 'No se pudo encontrar el cliente',
-      );
-    }
-
-    return customer.getValue();
+    return unwrap(await this.findByIdCustomerUseCase.execute(id));
   }
 
   @Patch('change-status/:id')
@@ -98,14 +90,6 @@ export class CustomerController {
 
   @Get()
   async findAll() {
-    const customers = await this.findAllCustomerUseCase.execute();
-
-    if (customers.isFailure()) {
-      throw new BadRequestException(
-        customers.getError()?.message ?? 'No se pudo obtener los clientes',
-      );
-    }
-
-    return customers.getValue();
+    return unwrap(await this.findAllCustomerUseCase.execute());
   }
 }

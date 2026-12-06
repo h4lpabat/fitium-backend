@@ -1,4 +1,5 @@
 import { Customer } from 'src/domain/entities/customer.entity';
+import { RepositoryError } from 'src/domain/errors/repository.error';
 import { CustomerRepository } from 'src/domain/repositories/customer.repository';
 import { Result } from 'src/shared/result';
 import { FindAllCustomersUseCase } from './find-all-customers.use-case';
@@ -65,5 +66,20 @@ describe('FindAllCustomersUseCase', () => {
         status: false,
       },
     ]);
+  });
+
+  it('fails with INFRASTRUCTURE when the database is unavailable', async () => {
+    const customerRepository = {
+      findAll: jest
+        .fn()
+        .mockResolvedValue(Result.fail(RepositoryError.unavailable())),
+    } as unknown as CustomerRepository;
+
+    const result = await new FindAllCustomersUseCase(
+      customerRepository,
+    ).execute();
+
+    expect(result.isFailure()).toBe(true);
+    expect(result.getError().kind).toBe('INFRASTRUCTURE');
   });
 });
