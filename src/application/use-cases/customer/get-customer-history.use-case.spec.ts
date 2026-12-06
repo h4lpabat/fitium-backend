@@ -128,7 +128,7 @@ describe('GetCustomerHistoryUseCase', () => {
     jest.clearAllMocks();
   });
 
-  it('devuelve el historial con saldo pendiente y la membresía vigente', async () => {
+  it('returns the history with pending balance and current membership', async () => {
     const repositories = buildRepositories();
 
     const newerSale = buildSale({
@@ -213,7 +213,7 @@ describe('GetCustomerHistoryUseCase', () => {
     });
   });
 
-  it('devuelve membresía nula cuando no hay una vigente', async () => {
+  it('returns a null current membership when none is active', async () => {
     const repositories = buildRepositories();
 
     repositories.customerRepository.findById.mockResolvedValue(
@@ -247,7 +247,7 @@ describe('GetCustomerHistoryUseCase', () => {
     ).not.toHaveBeenCalled();
   });
 
-  it('responde NOT_FOUND cuando el cliente no existe', async () => {
+  it('fails with NOT_FOUND when the customer does not exist', async () => {
     const repositories = buildRepositories();
 
     repositories.customerRepository.findById.mockResolvedValue(Result.ok(null));
