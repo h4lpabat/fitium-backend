@@ -3,5 +3,6 @@ export interface CreateMembershipPlanOutput {
   name: string;
   durationDays: number;
   durationMonths: number;
+  status: boolean;
   price: number;
 }

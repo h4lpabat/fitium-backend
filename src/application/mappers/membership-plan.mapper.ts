@@ -13,6 +13,7 @@ export class MembershipPlanMapper {
       durationDays: plan.durationDays,
       durationMonths: plan.durationMonths,
       price: plan.price,
+      status: plan.isActive,
     };
   }
 }

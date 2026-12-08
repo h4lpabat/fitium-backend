@@ -88,9 +88,7 @@ export class PrismaMembershipPlanRepository implements MembershipPlanRepository 
 
     try {
       records = await this._client.membershipPlan.findMany({
-        where: {
-          isActive: true,
-        },
+        orderBy: [{ name: 'asc' }, { id: 'asc' }],
       });
     } catch (error) {
       return this.failure(error, 'Error obteniendo los planes', {

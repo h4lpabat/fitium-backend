@@ -10,6 +10,7 @@ export interface InventoryMovementSummaryOutput {
   productId: string;
   type: string;
   quantity: number;
+  createdAt: Date | null;
 }
 
 export interface FilterInventoryMovements {

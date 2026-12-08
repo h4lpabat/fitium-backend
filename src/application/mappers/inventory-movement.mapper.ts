@@ -31,6 +31,7 @@ export class InventoryMovementMapper {
       productId: movement.productId,
       quantity: movement.quantity,
       type: movement.type,
+      createdAt: movement.createdAt,
     };
   }
 }
