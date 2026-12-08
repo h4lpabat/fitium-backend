@@ -177,6 +177,109 @@ describe('PrismaMembershipRepository', () => {
     expect(result.getValue()).toEqual({ items: [], total: 73 });
   });
 
+  it('findPage activeOn: startDate <= day < endDate (exclusive end), no CANCELLED, ANDed with the other filters', async () => {
+    const { client, repository } = setup();
+    const activeOn = new Date('2026-10-20T00:00:00.000Z');
+
+    await repository.findPage(
+      {
+        customerId: CUSTOMER_ID,
+        status: MembershipStatusEnum.EXPIRED,
+        today: TODAY,
+        activeOn,
+      },
+      { page: 1, pageSize: 50 },
+    );
+    await repository.findPage({ activeOn }, { page: 1, pageSize: 50 });
+
+    const activeOnWhere = {
+      startDate: { lte: activeOn },
+      endDate: { gt: activeOn },
+      status: { not: 'CANCELLED' },
+    };
+    const wheres = client.membership.findMany.mock.calls.map(
+      (call: unknown[]) => (call[0] as { where: unknown }).where,
+    );
+    expect(wheres).toEqual([
+      {
+        customerId: CUSTOMER_ID,
+        OR: [
+          { status: 'EXPIRED' },
+          { status: 'ACTIVE', endDate: { lte: TODAY } },
+        ],
+        AND: [activeOnWhere],
+      },
+      { AND: [activeOnWhere] },
+    ]);
+    expect(
+      client.membership.count.mock.calls.map(
+        (call: unknown[]) => (call[0] as { where: unknown }).where,
+      ),
+    ).toEqual(wheres);
+  });
+
+  it('findPage activeOn with status ACTIVE keeps both endDate conditions', async () => {
+    const { client, repository } = setup();
+    const activeOn = new Date('2026-12-01T00:00:00.000Z');
+
+    await repository.findPage(
+      { status: MembershipStatusEnum.ACTIVE, today: TODAY, activeOn },
+      { page: 1, pageSize: 50 },
+    );
+
+    expect(client.membership.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: {
+          status: 'ACTIVE',
+          endDate: { gt: TODAY },
+          AND: [
+            {
+              startDate: { lte: activeOn },
+              endDate: { gt: activeOn },
+              status: { not: 'CANCELLED' },
+            },
+          ],
+        },
+      }),
+    );
+  });
+
+  it('findPage activeOn: normalizes to the calendar day (00:00Z)', async () => {
+    const { client, repository } = setup();
+
+    await repository.findPage(
+      { activeOn: new Date('2026-10-20T15:30:00.000Z') },
+      { page: 1, pageSize: 50 },
+    );
+
+    const day = new Date('2026-10-20T00:00:00.000Z');
+    expect(client.membership.count).toHaveBeenCalledWith({
+      where: {
+        AND: [
+          {
+            startDate: { lte: day },
+            endDate: { gt: day },
+            status: { not: 'CANCELLED' },
+          },
+        ],
+      },
+    });
+  });
+
+  it('findPage activeOn invalid -> VALIDATION on field activeOn without querying', async () => {
+    const { client, repository } = setup();
+
+    const result = await repository.findPage(
+      { activeOn: new Date('not a date') },
+      { page: 1, pageSize: 50 },
+    );
+
+    expect(result.getError().code).toBe('VALIDATION');
+    expect(result.getError().meta).toMatchObject({ field: 'activeOn' });
+    expect(client.membership.count).not.toHaveBeenCalled();
+    expect(client.membership.findMany).not.toHaveBeenCalled();
+  });
+
   it('findPage: página o tamaño inválidos -> VALIDATION sin consultar', async () => {
     const { client, repository } = setup();
 

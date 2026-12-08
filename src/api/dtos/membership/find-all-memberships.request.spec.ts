@@ -41,6 +41,42 @@ describe('FindAllMembershipsSchema', () => {
     }
   });
 
+  it('activeOn: YYYY-MM-DD becomes the calendar day at 00:00Z (DB DATE convention)', () => {
+    expect(
+      FindAllMembershipsSchema.parse({
+        activeOn: '2026-11-14',
+        status: 'ACTIVE',
+        page: '2',
+      }),
+    ).toEqual({
+      activeOn: new Date('2026-11-14T00:00:00.000Z'),
+      status: 'ACTIVE',
+      page: 2,
+      pageSize: 50,
+    });
+    expect(
+      FindAllMembershipsSchema.parse({ activeOn: ' 2024-02-29 ' }).activeOn,
+    ).toEqual(new Date('2024-02-29T00:00:00.000Z'));
+  });
+
+  it('activeOn: rejects anything that is not an existing YYYY-MM-DD day', () => {
+    for (const activeOn of [
+      '',
+      '2026-02-30',
+      '2026-13-01',
+      '2026-1-5',
+      '14/11/2026',
+      '2026-11-14T00:00:00Z',
+      'today',
+    ]) {
+      const parsed = FindAllMembershipsSchema.safeParse({ activeOn });
+      expect(parsed.success).toBe(false);
+      expect(parsed.error?.issues[0]?.message).toBe(
+        'La fecha de vigencia no es válida (formato AAAA-MM-DD)',
+      );
+    }
+  });
+
   it('rechaza page < 1 y pageSize fuera de 1..100', () => {
     for (const query of [{ page: '0' }, { pageSize: '0' }, { pageSize: '101' }]) {
       expect(FindAllMembershipsSchema.safeParse(query).success).toBe(false);

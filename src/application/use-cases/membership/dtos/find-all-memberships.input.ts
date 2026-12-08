@@ -5,4 +5,9 @@ export interface FindAllMembershipsInput extends PageInput {
   customerId?: string;
   /** Estado efectivo (ver `MembershipFilters.status`). */
   status?: MembershipStatusEnum;
+  /**
+   * Calendar day (00:00Z): only memberships covering it
+   * (`startDate <= activeOn < endDate`), excluding CANCELLED.
+   */
+  activeOn?: Date;
 }

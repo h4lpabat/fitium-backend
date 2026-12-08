@@ -40,6 +40,7 @@ export class FindAllMembershipsUseCase {
           {
             customerId: input.customerId,
             status: input.status,
+            activeOn: input.activeOn,
             today,
           },
           { page, pageSize },

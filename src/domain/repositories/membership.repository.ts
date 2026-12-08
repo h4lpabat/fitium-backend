@@ -16,6 +16,12 @@ export interface MembershipFilters {
    */
   status?: MembershipStatusEnum;
   today?: Date;
+  /**
+   * Calendar day (00:00Z): only memberships covering it, i.e.
+   * `startDate <= activeOn AND endDate > activeOn` (`endDate` is exclusive),
+   * excluding CANCELLED. Combined with every other filter (AND).
+   */
+  activeOn?: Date;
 }
 
 /**

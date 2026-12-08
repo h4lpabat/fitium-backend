@@ -455,6 +455,31 @@ export class PrismaMembershipRepository implements MembershipRepository {
       Object.assign(where, statusWhere.getValue());
     }
 
+    if (filters.activeOn !== undefined) {
+      const activeOn = filters.activeOn;
+      if (!(activeOn instanceof Date) || Number.isNaN(activeOn.getTime())) {
+        return Result.fail(
+          RepositoryError.validation('La fecha de vigencia no es válida', {
+            meta: {
+              entity: MEMBERSHIP_ENTITY,
+              field: 'activeOn',
+              operation: 'read',
+            },
+          }),
+        );
+      }
+      const day = toCalendarDate(activeOn);
+      // Nested under AND so it never overwrites the `status` / `endDate`
+      // keys set by the effective-status filter.
+      where.AND = [
+        {
+          startDate: { lte: day },
+          endDate: { gt: day },
+          status: { not: MembershipStatus.CANCELLED },
+        },
+      ];
+    }
+
     return Result.ok(where);
   }
 

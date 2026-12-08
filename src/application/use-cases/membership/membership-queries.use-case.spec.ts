@@ -131,6 +131,31 @@ describe('Consultas de membresías', () => {
     });
   });
 
+  it('findAll forwards activeOn to the repository filters, still expiring with today first', async () => {
+    const { findAll, repos, calls } = setup();
+    const activeOn = day('2026-10-20');
+
+    const result = await findAll.execute({
+      activeOn,
+      status: MembershipStatusEnum.EXPIRED,
+    });
+
+    expect(result.isSuccess()).toBe(true);
+    expect(calls).toEqual(['expire', 'findPage']);
+    expect(repos.membershipRepository.expireOverdue).toHaveBeenCalledWith(
+      TODAY,
+    );
+    expect(repos.membershipRepository.findPage.mock.calls[0]).toEqual([
+      {
+        customerId: undefined,
+        status: MembershipStatusEnum.EXPIRED,
+        activeOn,
+        today: TODAY,
+      },
+      { page: 1, pageSize: 50 },
+    ]);
+  });
+
   it('findAll sin página pedida usa la página 1 de 50', async () => {
     const { findAll, repos } = setup();
 
