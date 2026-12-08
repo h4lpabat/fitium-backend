@@ -476,6 +476,10 @@ export class PrismaMembershipRepository implements MembershipRepository {
           startDate: { lte: day },
           endDate: { gt: day },
           status: { not: MembershipStatus.CANCELLED },
+          // Cancelling a sale only cancels memberships that are still
+          // running; one that had already expired keeps EXPIRED, so the
+          // sale status is checked too (`sale` is required on Membership).
+          sale: { status: { not: SaleStatus.CANCELLED } },
         },
       ];
     }

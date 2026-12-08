@@ -28,20 +28,32 @@ const activeOnFilter = z
  * `GET /memberships`: filtros opcionales, paginado. `status` es el estado
  * EFECTIVO de hoy (Bogotá): una membresía ACTIVE ya vencida cuenta como
  * EXPIRED. `activeOn` keeps only the memberships covering that calendar
- * day (`startDate <= activeOn < endDate`), excluding CANCELLED.
+ * day (`startDate <= activeOn < endDate`), excluding CANCELLED memberships
+ * and cancelled sales; it cannot be combined with `status=CANCELLED`.
  */
-export const FindAllMembershipsSchema = z.strictObject({
-  customerId: z
-    .uuid({ message: 'El ID del cliente debe ser un UUID' })
-    .optional(),
-  status: z
-    .enum(MembershipStatusEnum, {
-      message: 'El estado debe ser ACTIVE, EXPIRED o CANCELLED',
-    })
-    .optional(),
-  activeOn: activeOnFilter,
-  ...paginationFields,
-});
+export const FindAllMembershipsSchema = z
+  .strictObject({
+    customerId: z
+      .uuid({ message: 'El ID del cliente debe ser un UUID' })
+      .optional(),
+    status: z
+      .enum(MembershipStatusEnum, {
+        message: 'El estado debe ser ACTIVE, EXPIRED o CANCELLED',
+      })
+      .optional(),
+    activeOn: activeOnFilter,
+    ...paginationFields,
+  })
+  .refine(
+    (query) =>
+      query.activeOn === undefined ||
+      query.status !== MembershipStatusEnum.CANCELLED,
+    {
+      message:
+        'No se puede filtrar por membresías anuladas en una fecha de vigencia',
+      path: ['status'],
+    },
+  );
 
 export type FindAllMembershipsQueryDto = z.infer<
   typeof FindAllMembershipsSchema

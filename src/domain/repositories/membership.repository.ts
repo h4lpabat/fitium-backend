@@ -19,7 +19,8 @@ export interface MembershipFilters {
   /**
    * Calendar day (00:00Z): only memberships covering it, i.e.
    * `startDate <= activeOn AND endDate > activeOn` (`endDate` is exclusive),
-   * excluding CANCELLED. Combined with every other filter (AND).
+   * excluding CANCELLED memberships and memberships whose sale is
+   * CANCELLED. Combined with every other filter (AND).
    */
   activeOn?: Date;
 }

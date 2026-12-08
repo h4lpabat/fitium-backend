@@ -177,7 +177,7 @@ describe('PrismaMembershipRepository', () => {
     expect(result.getValue()).toEqual({ items: [], total: 73 });
   });
 
-  it('findPage activeOn: startDate <= day < endDate (exclusive end), no CANCELLED, ANDed with the other filters', async () => {
+  it('findPage activeOn: startDate <= day < endDate (exclusive end), no CANCELLED membership or sale, ANDed with the other filters', async () => {
     const { client, repository } = setup();
     const activeOn = new Date('2026-10-20T00:00:00.000Z');
 
@@ -196,6 +196,7 @@ describe('PrismaMembershipRepository', () => {
       startDate: { lte: activeOn },
       endDate: { gt: activeOn },
       status: { not: 'CANCELLED' },
+      sale: { status: { not: 'CANCELLED' } },
     };
     const wheres = client.membership.findMany.mock.calls.map(
       (call: unknown[]) => (call[0] as { where: unknown }).where,
@@ -237,6 +238,7 @@ describe('PrismaMembershipRepository', () => {
               startDate: { lte: activeOn },
               endDate: { gt: activeOn },
               status: { not: 'CANCELLED' },
+              sale: { status: { not: 'CANCELLED' } },
             },
           ],
         },
@@ -260,6 +262,7 @@ describe('PrismaMembershipRepository', () => {
             startDate: { lte: day },
             endDate: { gt: day },
             status: { not: 'CANCELLED' },
+            sale: { status: { not: 'CANCELLED' } },
           },
         ],
       },

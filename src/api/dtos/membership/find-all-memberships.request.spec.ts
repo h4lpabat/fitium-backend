@@ -77,6 +77,29 @@ describe('FindAllMembershipsSchema', () => {
     }
   });
 
+  it('activeOn with status CANCELLED -> invalid (400): cancelled memberships never cover a day', () => {
+    const parsed = FindAllMembershipsSchema.safeParse({
+      activeOn: '2026-11-14',
+      status: 'CANCELLED',
+    });
+
+    expect(parsed.success).toBe(false);
+    expect(parsed.error?.issues[0]).toMatchObject({
+      message:
+        'No se puede filtrar por membresías anuladas en una fecha de vigencia',
+      path: ['status'],
+    });
+    expect(
+      FindAllMembershipsSchema.safeParse({ status: 'CANCELLED' }).success,
+    ).toBe(true);
+    expect(
+      FindAllMembershipsSchema.safeParse({
+        activeOn: '2026-11-14',
+        status: 'EXPIRED',
+      }).success,
+    ).toBe(true);
+  });
+
   it('rechaza page < 1 y pageSize fuera de 1..100', () => {
     for (const query of [{ page: '0' }, { pageSize: '0' }, { pageSize: '101' }]) {
       expect(FindAllMembershipsSchema.safeParse(query).success).toBe(false);
