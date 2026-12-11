@@ -125,7 +125,16 @@ describe('Idempotency-Key header (HTTP)', () => {
       expect(input).toEqual({ ...body, idempotencyKey: KEY });
     });
 
-    it.each(['not-a-uuid', '', `${KEY}, ${KEY}`])(
+    it.each([
+      'not-a-uuid',
+      '',
+      `${KEY}, ${KEY}`,
+      // Constant placeholder keys: a buggy client would silently get every
+      // later sale/payment replayed instead of created.
+      '00000000-0000-0000-0000-000000000000',
+      'ffffffff-ffff-ffff-ffff-ffffffffffff',
+      'FFFFFFFF-FFFF-FFFF-FFFF-FFFFFFFFFFFF',
+    ])(
       'with an invalid key (%p): 400 with a Spanish message and the use case is not called',
       async (invalidKey) => {
         const response = await request(app.getHttpServer())
