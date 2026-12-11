@@ -104,6 +104,7 @@ model Customer {
   memberships Membership[]
   sales       Sale[]
 
+  @@index([createdAt], map: "customers_created_at_idx")
   @@map("customers")
 }
 
@@ -133,6 +134,7 @@ model Product {
   saleDetails        SaleDetail[]
   inventoryMovements InventoryMovement[]
 
+  @@index([isActive, stock], map: "products_active_stock_idx")
   @@map("products")
 }
 
@@ -171,6 +173,7 @@ model Membership {
   @@index([customerId, status], map: "memberships_customer_id_status_idx")
   @@index([status, endDate], map: "memberships_status_end_date_idx")
   @@index([saleId], map: "memberships_sale_id_idx")
+  @@index([createdAt], map: "memberships_created_at_idx")
   @@map("memberships")
 }
 
@@ -243,6 +246,7 @@ model SaleDetail {
   plan    MembershipPlan? @relation(fields: [planId], references: [id])
 
   @@index([saleId], map: "sale_details_sale_id_idx")
+  @@index([productId], map: "sale_details_product_id_idx")
   @@map("sale_details")
 }
 
@@ -263,6 +267,7 @@ model Payment {
 
   @@index([cashRegisterId], map: "payments_cash_register_id_idx")
   @@index([saleId], map: "payments_sale_id_idx")
+  @@index([createdAt], map: "payments_created_at_idx")
   @@map("payments")
 }
 
