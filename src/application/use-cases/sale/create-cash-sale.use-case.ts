@@ -39,6 +39,7 @@ export class CreateCashSaleUseCase {
       userId,
       cashRegisterId: input.cashRegisterId,
       customerId: input.customerId ?? null,
+      idempotencyKey: input.idempotencyKey ?? null,
       paymentType: PaymentTypeEnum.CASH,
       items: input.items,
       resolvePayments: (total) => ({

@@ -25,6 +25,11 @@ export const PaymentErrorCode = {
   CREATE_FAILED: 'PAYMENT_CREATE_FAILED',
   /** Fallo inesperado consultando pagos. */
   FIND_FAILED: 'PAYMENT_FIND_FAILED',
+  /**
+   * The `Idempotency-Key` already belongs to a payment of another user or to
+   * a payment with a different payload (shared wire code with sales).
+   */
+  IDEMPOTENCY_KEY_REUSED: 'IDEMPOTENCY_KEY_REUSED',
 } as const;
 
 export type PaymentErrorCode =

@@ -26,6 +26,11 @@ type PaymentMethodInput = PaymentMethodEnum | `${PaymentMethodEnum}`;
 interface CreateSaleBaseInput {
   cashRegisterId: string;
   items: CreateSaleItemInput[];
+  /**
+   * `Idempotency-Key` header (UUID, lower case). Retrying with the same key
+   * returns the sale already registered instead of creating a new one.
+   */
+  idempotencyKey?: string;
 }
 
 /**

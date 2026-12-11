@@ -15,10 +15,7 @@ import {
   SalePaymentDraft,
   SaleRepository,
 } from 'src/domain/repositories/sale.repository';
-import {
-  PageRequest,
-  PageSlice,
-} from 'src/domain/repositories/pagination';
+import { PageRequest, PageSlice } from 'src/domain/repositories/pagination';
 import {
   PaymentType,
   Prisma,
@@ -45,6 +42,7 @@ export class PrismaSaleRepository implements SaleRepository {
     sale: DomainSale,
     details: SaleDetailDraft[],
     payments: SalePaymentDraft[],
+    idempotencyKey: string | null = null,
   ): Promise<Result<DomainSale, RepositoryError>> {
     let record: PrismaSale;
 
@@ -60,6 +58,8 @@ export class PrismaSaleRepository implements SaleRepository {
           total: sale.total,
           pendingBalance: sale.pendingBalance,
           status: sale.status,
+          // UNIQUE: a concurrent sale with the same key fails with P2002.
+          idempotencyKey,
           details: {
             // Producto XOR plan: el campo ausente queda `undefined` y Prisma
             // no lo envía (la columna queda NULL).
@@ -157,6 +157,39 @@ export class PrismaSaleRepository implements SaleRepository {
           field: 'id',
           operation: 'read',
         },
+      );
+    }
+
+    if (!record) {
+      return Result.ok<DomainSale | null, RepositoryError>(null);
+    }
+
+    return this.toDomainResult(record, 'read');
+  }
+
+  async findByIdempotencyKey(
+    idempotencyKey: string,
+  ): Promise<Result<DomainSale | null, RepositoryError>> {
+    const keyResult = this.validateId(
+      idempotencyKey,
+      'read',
+      'La clave de idempotencia',
+    );
+    if (keyResult.isFailure()) {
+      return Result.fail(keyResult.getError());
+    }
+
+    let record: PrismaSale | null;
+
+    try {
+      record = await this.prismaService.sale.findUnique({
+        where: { idempotencyKey: keyResult.getValue() },
+      });
+    } catch (error) {
+      return this.failure<DomainSale | null>(
+        error,
+        'Error obteniendo la venta por clave de idempotencia',
+        { entity: SALE_ENTITY, field: 'idempotencyKey', operation: 'read' },
       );
     }
 

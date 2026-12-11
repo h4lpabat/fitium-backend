@@ -30,6 +30,8 @@ import {
   FindAllSalesSchema,
 } from '../dtos/sale/find-all-sales.request';
 import { IdParamDto, IdParamSchema } from '../dtos/shared/id';
+import { IdempotencyKeyHeaderDto } from '../dtos/shared/idempotency-key';
+import { IdempotencyKey } from '../decorators/idempotency-key.decorator';
 import { CurrentUser } from '../decorators/current-user.decorator';
 
 @Controller('sales')
@@ -42,23 +44,35 @@ export class SaleController {
     private readonly cancelSaleUseCase: CancelSaleUseCase,
   ) {}
 
+  /** Idempotente con el encabezado opcional `Idempotency-Key` (UUID). */
   @Post('cash')
   async cash(
     @CurrentUser('sub') id: string,
+    @IdempotencyKey() idempotencyKey: IdempotencyKeyHeaderDto,
     @Body(new ZodValidationPipe(CreateCashSaleSchema))
     request: CreateCashSaleRequestDto,
   ) {
-    return unwrap(await this.createCashSaleUseCase.execute(id, request));
+    return unwrap(
+      await this.createCashSaleUseCase.execute(id, {
+        ...request,
+        idempotencyKey,
+      }),
+    );
   }
 
+  /** Idempotente con el encabezado opcional `Idempotency-Key` (UUID). */
   @Post('installments')
   async installments(
     @CurrentUser('sub') id: string,
+    @IdempotencyKey() idempotencyKey: IdempotencyKeyHeaderDto,
     @Body(new ZodValidationPipe(CreateInstallmentsSaleSchema))
     request: CreateInstallmentsSaleRequestDto,
   ) {
     return unwrap(
-      await this.createInstallmentsSaleUseCase.execute(id, request),
+      await this.createInstallmentsSaleUseCase.execute(id, {
+        ...request,
+        idempotencyKey,
+      }),
     );
   }
 

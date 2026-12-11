@@ -58,12 +58,21 @@ export interface SaleRepository {
    * pagos en una sola escritura (create anidado). Debe ejecutarse dentro de la
    * transacción de la venta para que el descuento de stock y los movimientos
    * de inventario se confirmen o reviertan con ella.
+   *
+   * `idempotencyKey` (UUID, optional) is stored in `sales.idempotency_key`
+   * (UNIQUE): a second sale with the same key fails with `DUPLICATE`.
    */
   register(
     sale: Sale,
     details: SaleDetailDraft[],
     payments: SalePaymentDraft[],
+    idempotencyKey?: string | null,
   ): Promise<Result<Sale, RepositoryError>>;
+
+  /** Sale registered with this `Idempotency-Key`, or `null`. */
+  findByIdempotencyKey(
+    idempotencyKey: string,
+  ): Promise<Result<Sale | null, RepositoryError>>;
 
   update(sale: Sale): Promise<Result<Sale, RepositoryError>>;
   findById(saleId: string): Promise<Result<Sale | null, RepositoryError>>;

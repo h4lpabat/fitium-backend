@@ -4,6 +4,7 @@ import {
   Sale,
   SaleStatusEnum,
 } from 'src/domain/entities/sale.entity';
+import { Prisma } from 'src/generated/prisma/client';
 import { PrismaService } from 'src/prisma/prisma.service';
 import { PrismaSaleRepository } from './prisma-sale.repository';
 
@@ -159,9 +160,10 @@ describe('PrismaSaleRepository: líneas de plan y filtros', () => {
   });
 
   it('findAll filtra por cliente y estado y valida el UUID del cliente', async () => {
-    const findMany = jest.fn<Promise<ReturnType<typeof saleRecord>[]>, [unknown]>(
-      async () => [saleRecord()],
-    );
+    const findMany = jest.fn<
+      Promise<ReturnType<typeof saleRecord>[]>,
+      [unknown]
+    >(async () => [saleRecord()]);
     const repository = new PrismaSaleRepository({
       sale: { findMany },
     } as unknown as PrismaService);
@@ -187,9 +189,10 @@ describe('PrismaSaleRepository: líneas de plan y filtros', () => {
   });
 
   it('findPage: count + findMany con el mismo where, orden estable y skip/take de la página', async () => {
-    const findMany = jest.fn<Promise<ReturnType<typeof saleRecord>[]>, [unknown]>(
-      async () => [saleRecord()],
-    );
+    const findMany = jest.fn<
+      Promise<ReturnType<typeof saleRecord>[]>,
+      [unknown]
+    >(async () => [saleRecord()]);
     const count = jest.fn<Promise<number>, [unknown]>(async () => 41);
     const repository = new PrismaSaleRepository({
       sale: { findMany, count },
@@ -301,5 +304,130 @@ describe('PrismaSaleRepository.update', () => {
     expect(saved.cancelledById).toBe(USER_ID);
     expect(saved.cancellationReason).toBe('Cliente desistió');
     expect(saved.cancelledAt).toEqual(cancelledAt);
+  });
+});
+
+describe('PrismaSaleRepository: idempotency key', () => {
+  const KEY = '0f8fad5b-d9cb-469f-a165-70867728950e';
+
+  function saleRecord(data: Record<string, unknown> = {}) {
+    return {
+      id: SALE_ID,
+      cashRegisterId: CASH_ID,
+      userId: USER_ID,
+      customerId: null,
+      paymentType: 'CASH',
+      total: 80_000,
+      pendingBalance: 0,
+      status: 'PAID',
+      idempotencyKey: KEY,
+      createdAt: new Date(),
+      updatedAt: new Date(),
+      cancelledAt: null,
+      cancelledById: null,
+      cancellationReason: null,
+      ...data,
+    };
+  }
+
+  function cashSale(): Sale {
+    return Sale.create({
+      cashRegisterId: CASH_ID,
+      userId: USER_ID,
+      customerId: null,
+      paymentType: PaymentTypeEnum.CASH,
+      total: 80_000,
+      pendingBalance: 0,
+      status: SaleStatusEnum.PAID,
+    }).getValue();
+  }
+
+  it('register writes the key in the same create (sales.idempotency_key)', async () => {
+    const create = jest.fn<
+      Promise<ReturnType<typeof saleRecord>>,
+      [{ data: Record<string, unknown> }]
+    >(async () => saleRecord());
+    const repository = new PrismaSaleRepository({
+      sale: { create },
+    } as unknown as PrismaService);
+
+    await repository.register(cashSale(), [], [], KEY);
+
+    expect(create.mock.calls[0][0].data.idempotencyKey).toBe(KEY);
+  });
+
+  it('register without a key writes NULL', async () => {
+    const create = jest.fn<
+      Promise<ReturnType<typeof saleRecord>>,
+      [{ data: Record<string, unknown> }]
+    >(async () => saleRecord({ idempotencyKey: null }));
+    const repository = new PrismaSaleRepository({
+      sale: { create },
+    } as unknown as PrismaService);
+
+    await repository.register(cashSale(), [], []);
+
+    expect(create.mock.calls[0][0].data.idempotencyKey).toBeNull();
+  });
+
+  it('register: P2002 on idempotency_key -> DUPLICATE with the field in meta', async () => {
+    const create = jest.fn(async () => {
+      throw new Prisma.PrismaClientKnownRequestError(
+        'Unique constraint failed on the fields: (`idempotency_key`)',
+        {
+          code: 'P2002',
+          clientVersion: 'test',
+          meta: { target: ['idempotency_key'] },
+        },
+      );
+    });
+    const repository = new PrismaSaleRepository({
+      sale: { create },
+    } as unknown as PrismaService);
+
+    const result = await repository.register(cashSale(), [], [], KEY);
+
+    expect(result.isFailure()).toBe(true);
+    expect(result.getError().code).toBe('DUPLICATE');
+    expect(result.getError().meta?.field).toBe('idempotency_key');
+  });
+
+  it('findByIdempotencyKey: unique lookup by key, mapped to the domain', async () => {
+    const findUnique = jest.fn(async () => saleRecord());
+    const repository = new PrismaSaleRepository({
+      sale: { findUnique },
+    } as unknown as PrismaService);
+
+    const result = await repository.findByIdempotencyKey(KEY.toUpperCase());
+
+    expect(findUnique).toHaveBeenCalledWith({
+      where: { idempotencyKey: KEY },
+    });
+    expect(result.getValue()?.id).toBe(SALE_ID);
+  });
+
+  it('findByIdempotencyKey: no sale -> null', async () => {
+    const findUnique = jest.fn(async () => null);
+    const repository = new PrismaSaleRepository({
+      sale: { findUnique },
+    } as unknown as PrismaService);
+
+    const result = await repository.findByIdempotencyKey(KEY);
+
+    expect(result.isSuccess()).toBe(true);
+    expect(result.getValue()).toBeNull();
+  });
+
+  it('findByIdempotencyKey: malformed key -> VALIDATION without querying', async () => {
+    const findUnique = jest.fn();
+    const repository = new PrismaSaleRepository({
+      sale: { findUnique },
+    } as unknown as PrismaService);
+
+    const result = await repository.findByIdempotencyKey('not-a-uuid');
+
+    expect(result.isFailure()).toBe(true);
+    expect(result.getError().code).toBe('VALIDATION');
+    expect(findUnique).not.toHaveBeenCalled();
   });
 });

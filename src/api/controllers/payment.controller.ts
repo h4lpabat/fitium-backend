@@ -14,6 +14,8 @@ import {
   FindAllPaymentsSchema,
 } from '../dtos/payment/find-all-payments.request';
 import { IdParamDto, IdParamSchema } from '../dtos/shared/id';
+import { IdempotencyKeyHeaderDto } from '../dtos/shared/idempotency-key';
+import { IdempotencyKey } from '../decorators/idempotency-key.decorator';
 import { unwrap } from '../shared/unwrap';
 
 @Controller('payments')
@@ -25,15 +27,22 @@ export class PaymentController {
     private readonly findByIdPaymentUseCase: FindByIdPaymentUseCase,
   ) {}
 
-  /** Abono a una venta a plazos, en la caja abierta. */
+  /**
+   * Abono a una venta a plazos, en la caja abierta. Idempotente con el
+   * encabezado opcional `Idempotency-Key` (UUID).
+   */
   @Post()
   async create(
     @CurrentUser('sub') userId: string,
+    @IdempotencyKey() idempotencyKey: IdempotencyKeyHeaderDto,
     @Body(new ZodValidationPipe(CreatePaymentSchema))
     request: CreatePaymentRequestDto,
   ) {
     return unwrap(
-      await this.registerInstallmentPaymentUseCase.execute(userId, request),
+      await this.registerInstallmentPaymentUseCase.execute(userId, {
+        ...request,
+        idempotencyKey,
+      }),
     );
   }
 

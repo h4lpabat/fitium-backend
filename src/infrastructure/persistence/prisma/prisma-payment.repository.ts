@@ -22,12 +22,13 @@ import { mapPrismaError } from './prisma-error.mapper';
 
 const PAYMENT_ENTITY = 'Payment';
 
-type IdField = 'id' | 'saleId' | 'cashRegisterId';
+type IdField = 'id' | 'saleId' | 'cashRegisterId' | 'idempotencyKey';
 
 const ID_LABEL: Record<IdField, string> = {
   id: 'El ID del pago',
   saleId: 'El ID de la venta',
   cashRegisterId: 'El ID de la caja',
+  idempotencyKey: 'La clave de idempotencia',
 };
 
 @Injectable()
@@ -40,6 +41,7 @@ export class PrismaPaymentRepository implements PaymentRepository {
 
   async create(
     payment: DomainPayment,
+    idempotencyKey: string | null = null,
   ): Promise<Result<DomainPayment, RepositoryError>> {
     let record: PrismaPayment;
 
@@ -51,6 +53,8 @@ export class PrismaPaymentRepository implements PaymentRepository {
           userId: payment.userId,
           amount: payment.amount,
           method: PRISMA_METHOD_MAPPER[payment.method],
+          // UNIQUE: a concurrent payment with the same key fails with P2002.
+          idempotencyKey,
         },
       });
     } catch (error) {
@@ -84,6 +88,39 @@ export class PrismaPaymentRepository implements PaymentRepository {
         error,
         'Error obteniendo el pago',
         { entity: PAYMENT_ENTITY, field: 'id', operation: 'read' },
+      );
+    }
+
+    if (!record) {
+      return Result.ok<DomainPayment | null, RepositoryError>(null);
+    }
+
+    return this.toDomainResult(record, 'read');
+  }
+
+  async findByIdempotencyKey(
+    idempotencyKey: string,
+  ): Promise<Result<DomainPayment | null, RepositoryError>> {
+    const keyResult = this.validateId(idempotencyKey, 'idempotencyKey', 'read');
+    if (keyResult.isFailure()) {
+      return Result.fail(keyResult.getError());
+    }
+
+    let record: PrismaPayment | null;
+
+    try {
+      record = await this._prismaService.payment.findUnique({
+        where: { idempotencyKey: keyResult.getValue() },
+      });
+    } catch (error) {
+      return this.failure<DomainPayment | null>(
+        error,
+        'Error obteniendo el pago por clave de idempotencia',
+        {
+          entity: PAYMENT_ENTITY,
+          field: 'idempotencyKey',
+          operation: 'read',
+        },
       );
     }
 

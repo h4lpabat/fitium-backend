@@ -10,7 +10,19 @@ export interface PaymentFilters {
 }
 
 export interface PaymentRepository {
-  create(payment: Payment): Promise<Result<Payment, RepositoryError>>;
+  /**
+   * `idempotencyKey` (UUID, optional) is stored in `payments.idempotency_key`
+   * (UNIQUE): a second payment with the same key fails with `DUPLICATE`.
+   */
+  create(
+    payment: Payment,
+    idempotencyKey?: string | null,
+  ): Promise<Result<Payment, RepositoryError>>;
+
+  /** Payment registered with this `Idempotency-Key`, or `null`. */
+  findByIdempotencyKey(
+    idempotencyKey: string,
+  ): Promise<Result<Payment | null, RepositoryError>>;
   findById(id: string): Promise<Result<Payment | null, RepositoryError>>;
 
   /** Pagos de una venta, en orden cronológico (el más antiguo primero). */

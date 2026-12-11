@@ -39,6 +39,7 @@ import { MembershipOutput } from '../membership/dtos/membership.output';
 import { CreateSaleItemInput } from './dtos/create-sale.input';
 import { CreateSaleOutput } from './dtos/create-sale.output';
 import { logSafely } from 'src/application/shared/log-safely';
+import { findSaleReplay, SaleRequestFingerprint } from './sale-idempotency';
 
 /** Longitud de `SaleDetail.description` (VARCHAR(150)). */
 const MAX_DESCRIPTION_LENGTH = 150;
@@ -61,6 +62,11 @@ export interface RegisterSaleCommand {
   customerId: string | null;
   paymentType: PaymentTypeEnum;
   items: CreateSaleItemInput[];
+  /**
+   * `Idempotency-Key` (UUID, lower case) or `null`. With a key, a retry of
+   * the same request returns the stored sale instead of registering another.
+   */
+  idempotencyKey?: string | null;
   /**
    * Decide pagos, saldo y estado con el total ya calculado. Puede LANZAR un
    * `ApplicationError` (p.ej. abono inicial >= total) para abortar la venta.
@@ -100,6 +106,15 @@ interface NormalizedItems {
  *
  * Todo fallo LANZA dentro de `unitOfWork.execute`, de modo que se hace
  * rollback completo (el UnitOfWork solo revierte si el callback lanza).
+ *
+ * Idempotency (`command.idempotencyKey`):
+ * 0. Before any lock, the sale stored under the key is looked up: same user
+ *    and payload -> its creation response is returned with no writes;
+ *    otherwise 409 `IDEMPOTENCY_KEY_REUSED`.
+ * 8. The key is written with the sale (UNIQUE index). If a concurrent request
+ *    with the same key commits first, this transaction fails (P2002 on the
+ *    key, or a business error such as stock taken by the winner), is rolled
+ *    back, and the stored sale is re-read in a new transaction and returned.
  */
 export async function registerSale(
   unitOfWork: UnitOfWork,
@@ -123,8 +138,30 @@ export async function registerSale(
   }
 
   const today = bogotaToday(command.now);
+  const idempotencyKey = command.idempotencyKey ?? null;
+  const fingerprint: SaleRequestFingerprint = {
+    userId: command.userId,
+    cashRegisterId: command.cashRegisterId,
+    customerId: command.customerId,
+    paymentType: command.paymentType,
+    products: items.products,
+    plans: items.plans,
+  };
 
   const transactionResult = await unitOfWork.execute(async (repos) => {
+    // --- 0. Idempotent replay (reads only, before any lock) ---------------
+    if (idempotencyKey !== null) {
+      const replay = await findSaleReplay(
+        repos,
+        idempotencyKey,
+        fingerprint,
+        today,
+      );
+      if (replay !== null) {
+        return { sale: replay, replayed: true };
+      }
+    }
+
     const {
       userRepository,
       cashRegisterRepository,
@@ -282,7 +319,12 @@ export async function registerSale(
       );
     }
 
-    const savedResult = await saleRepository.register(sale, details, payments);
+    const savedResult = await saleRepository.register(
+      sale,
+      details,
+      payments,
+      idempotencyKey,
+    );
     if (savedResult.isFailure()) {
       throw fromRepositoryError(savedResult.getError());
     }
@@ -334,7 +376,10 @@ export async function registerSale(
       );
     }
 
-    return SaleMapper.toResponseDTO(saved, details, payments, memberships);
+    return {
+      sale: SaleMapper.toResponseDTO(saved, details, payments, memberships),
+      replayed: false,
+    };
   });
 
   if (transactionResult.isFailure()) {
@@ -347,6 +392,31 @@ export async function registerSale(
             SaleErrorCode.CREATE_FAILED,
             raw,
           );
+
+    // Lost race against a concurrent request with the same key: our
+    // transaction was rolled back; return the sale the winner stored.
+    if (
+      idempotencyKey !== null &&
+      error.code !== SaleErrorCode.IDEMPOTENCY_KEY_REUSED
+    ) {
+      const replayResult = await unitOfWork.execute((repos) =>
+        findSaleReplay(repos, idempotencyKey, fingerprint, today),
+      );
+      if (replayResult.isSuccess() && replayResult.getValue() !== null) {
+        const replayed = replayResult.getValue() as CreateSaleOutput;
+        logReplay(logger, replayed);
+        return Result.ok(replayed);
+      }
+      const replayError = replayResult.isFailure()
+        ? replayResult.getError()
+        : null;
+      if (
+        replayError instanceof ApplicationError &&
+        replayError.code === SaleErrorCode.IDEMPOTENCY_KEY_REUSED
+      ) {
+        return Result.fail(replayError);
+      }
+    }
 
     // Solo fallos de infraestructura: los rechazos de negocio (caja
     // cerrada, stock, producto/plan inactivo...) ya salen en el access log.
@@ -364,12 +434,24 @@ export async function registerSale(
   }
 
   // Después del commit: un rollback nunca registra "venta registrada".
-  const sale = transactionResult.getValue();
+  const { sale, replayed } = transactionResult.getValue();
+  if (replayed) {
+    logReplay(logger, sale);
+    return Result.ok(sale);
+  }
   logSafely(logger, 'info', 'sale.registered', () =>
     saleRegisteredLogData(sale),
   );
 
   return Result.ok(sale);
+}
+
+function logReplay(logger: AppLogger, sale: CreateSaleOutput): void {
+  logSafely(logger, 'info', 'sale.idempotent_replay', () => ({
+    saleId: sale.id,
+    paymentType: sale.paymentType,
+    cashRegisterId: sale.cashRegisterId,
+  }));
 }
 
 /** Datos de `sale.registered`: ids, importes y conteos (sin datos personales). */

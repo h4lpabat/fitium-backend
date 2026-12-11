@@ -53,6 +53,11 @@ export const SaleErrorCode = {
   HAS_LATER_MEMBERSHIP: 'SALE_HAS_LATER_MEMBERSHIP',
   /** Fallo inesperado anulando la venta. */
   CANCEL_FAILED: 'SALE_CANCEL_FAILED',
+  /**
+   * The `Idempotency-Key` already belongs to a sale of another user or to a
+   * sale with a different payload (shared wire code with payments).
+   */
+  IDEMPOTENCY_KEY_REUSED: 'IDEMPOTENCY_KEY_REUSED',
 } as const;
 
 export type SaleErrorCode = (typeof SaleErrorCode)[keyof typeof SaleErrorCode];
