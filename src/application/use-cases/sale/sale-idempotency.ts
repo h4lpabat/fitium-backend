@@ -3,7 +3,12 @@ import { fromRepositoryError } from 'src/application/errors/error.mapper';
 import { SaleErrorCode } from 'src/application/errors/sale-error-codes';
 import { MembershipMapper } from 'src/application/mappers/membership.mapper';
 import { UnitOfWorkRepositories } from 'src/application/shared/unit-of-work';
-import { PaymentTypeEnum, Sale } from 'src/domain/entities/sale.entity';
+import { Payment } from 'src/domain/entities/payment.entity';
+import {
+  PaymentMethodEnum,
+  PaymentTypeEnum,
+  Sale,
+} from 'src/domain/entities/sale.entity';
 import { CreateSaleOutput } from './dtos/create-sale.output';
 
 /**
@@ -17,6 +22,12 @@ export interface SaleRequestFingerprint {
   paymentType: PaymentTypeEnum;
   products: Array<{ productId: string; quantity: number }>;
   plans: Array<{ planId: string }>;
+  /**
+   * Payment received with the sale itself. CASH: always present, `amount`
+   * `null` (the server sets it to the total). INSTALLMENTS: the initial
+   * payment, or `null` when none was sent.
+   */
+  salePayment: { method: PaymentMethodEnum; amount: number | null } | null;
 }
 
 /**
@@ -27,7 +38,9 @@ export interface SaleRequestFingerprint {
  *   stored sale (current state: later installment payments are included).
  *   Reads only: no stock, membership or payment is written.
  * - Another user, or a different payment type / customer / cash register /
- *   lines -> THROWS `CONFLICT IDEMPOTENCY_KEY_REUSED`.
+ *   lines / payment received with the sale (cash method; installments
+ *   initial payment presence, amount and method) -> THROWS
+ *   `CONFLICT IDEMPOTENCY_KEY_REUSED`.
  *
  * Meant to run INSIDE `UnitOfWork.execute`: repository failures THROW.
  */
@@ -60,13 +73,17 @@ export async function findSaleReplay(
   }
   const items = itemsResult.getValue();
 
-  if (!matchesRequest(sale, items, request)) {
-    throw idempotencyKeyReused();
-  }
-
   const paymentsResult = await repos.paymentRepository.findBySaleId(saleId);
   if (paymentsResult.isFailure()) {
     throw fromRepositoryError(paymentsResult.getError());
+  }
+  const payments = paymentsResult.getValue();
+
+  if (
+    !matchesRequest(sale, items, request) ||
+    !matchesSalePayment(sale, payments, request.salePayment)
+  ) {
+    throw idempotencyKeyReused();
   }
 
   const membershipsResult = await repos.membershipRepository.findAll({
@@ -92,7 +109,7 @@ export async function findSaleReplay(
       unitPrice: item.unitPrice,
       subtotal: item.subtotal,
     })),
-    payments: paymentsResult.getValue().map((payment) => ({
+    payments: payments.map((payment) => ({
       amount: payment.amount,
       method: payment.method,
     })),
@@ -148,6 +165,45 @@ function matchesRequest(
   return (
     sameList(storedProducts, requestedProducts) &&
     sameList(storedPlans, requestedPlans)
+  );
+}
+
+/**
+ * Compares the payment sent with the sale request with the one stored with
+ * the sale (created in the same `register` call):
+ * - CASH: exactly one payment, for the total, with the requested method.
+ * - INSTALLMENTS: the earliest payment of the sale in the sale's own cash
+ *   register (`findBySaleId` is ordered by `createdAt, id`) is taken as the
+ *   initial payment; it must match amount and method, or be absent when no
+ *   initial payment was requested. Later installment payments go through
+ *   POST /payments in a later transaction, so they are never earlier.
+ */
+function matchesSalePayment(
+  sale: Sale,
+  payments: Payment[],
+  requested: SaleRequestFingerprint['salePayment'],
+): boolean {
+  if (sale.paymentType === PaymentTypeEnum.CASH) {
+    return (
+      requested !== null &&
+      payments.length === 1 &&
+      payments[0].method === requested.method &&
+      payments[0].amount === sale.total
+    );
+  }
+
+  const initial =
+    payments.find(
+      (payment) =>
+        normalizeId(payment.cashRegisterId) ===
+        normalizeId(sale.cashRegisterId),
+    ) ?? null;
+
+  if (requested === null || initial === null) {
+    return requested === null && initial === null;
+  }
+  return (
+    initial.method === requested.method && initial.amount === requested.amount
   );
 }
 

@@ -67,6 +67,8 @@ export interface RegisterSaleCommand {
    * the same request returns the stored sale instead of registering another.
    */
   idempotencyKey?: string | null;
+  /** Payment sent with the request, compared on an idempotent replay. */
+  requestedSalePayment: SaleRequestFingerprint['salePayment'];
   /**
    * Decide pagos, saldo y estado con el total ya calculado. Puede LANZAR un
    * `ApplicationError` (p.ej. abono inicial >= total) para abortar la venta.
@@ -146,6 +148,7 @@ export async function registerSale(
     paymentType: command.paymentType,
     products: items.products,
     plans: items.plans,
+    salePayment: command.requestedSalePayment,
   };
 
   const transactionResult = await unitOfWork.execute(async (repos) => {

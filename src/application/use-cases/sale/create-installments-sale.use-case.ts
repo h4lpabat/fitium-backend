@@ -66,6 +66,13 @@ export class CreateInstallmentsSaleUseCase {
       cashRegisterId: input.cashRegisterId,
       customerId: input.customerId,
       idempotencyKey: input.idempotencyKey ?? null,
+      requestedSalePayment:
+        initialPayment === undefined
+          ? null
+          : {
+              method: method as PaymentMethodEnum,
+              amount: initialPayment.amount,
+            },
       paymentType: PaymentTypeEnum.INSTALLMENTS,
       items: input.items,
       resolvePayments: (total) => {

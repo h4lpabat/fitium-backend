@@ -510,7 +510,14 @@ describe('Sale creation with Idempotency-Key', () => {
             subtotal: 50_000,
           },
         ],
-        payments: [],
+        payments: [
+          {
+            cashRegisterId: CASH_ID,
+            userId: USER_ID,
+            amount: 250_000,
+            method: PaymentMethodEnum.CASH,
+          },
+        ],
         idempotencyKey: KEY,
       });
       return Result.fail(RepositoryError.insufficientStock());
@@ -530,5 +537,111 @@ describe('Sale creation with Idempotency-Key', () => {
 
     expect(result.isFailure()).toBe(true);
     expect(result.getError().code).toBe(SaleErrorCode.CASH_REGISTER_NOT_OPEN);
+  });
+});
+
+describe('Sale idempotency: the payment part of the payload is compared', () => {
+  const installmentsInput = (overrides: Record<string, unknown> = {}) => ({
+    cashRegisterId: CASH_ID,
+    customerId: CUSTOMER_ID,
+    items: [{ productId: P1, quantity: 1 }],
+    initialPayment: { amount: 30_000, method: PaymentMethodEnum.CARD },
+    idempotencyKey: KEY,
+    ...overrides,
+  });
+
+  it('cash retry with a different payment method -> 409 IDEMPOTENCY_KEY_REUSED', async () => {
+    const { cash, repos } = setup();
+    await cash.execute(USER_ID, cashInput());
+    const before = writeCalls(repos);
+
+    const result = await cash.execute(
+      USER_ID,
+      cashInput({ paymentMethod: PaymentMethodEnum.TRANSFER }),
+    );
+
+    expect(result.isFailure()).toBe(true);
+    expect(result.getError().code).toBe('IDEMPOTENCY_KEY_REUSED');
+    expect(writeCalls(repos)).toEqual(before);
+  });
+
+  it.each([
+    [
+      'different initial amount',
+      { initialPayment: { amount: 50_000, method: PaymentMethodEnum.CARD } },
+    ],
+    [
+      'different initial method',
+      { initialPayment: { amount: 30_000, method: PaymentMethodEnum.CASH } },
+    ],
+    ['initial payment absent on retry', { initialPayment: undefined }],
+  ])(
+    'installments retry with %s -> 409 IDEMPOTENCY_KEY_REUSED',
+    async (_label, overrides) => {
+      const { installments, repos } = setup();
+      await installments.execute(USER_ID, installmentsInput());
+      const before = writeCalls(repos);
+
+      const result = await installments.execute(
+        USER_ID,
+        installmentsInput(overrides),
+      );
+
+      expect(result.isFailure()).toBe(true);
+      expect(result.getError().code).toBe('IDEMPOTENCY_KEY_REUSED');
+      expect(writeCalls(repos)).toEqual(before);
+    },
+  );
+
+  it('installments: initial payment present on retry but absent originally -> 409', async () => {
+    const { installments } = setup();
+    await installments.execute(
+      USER_ID,
+      installmentsInput({ initialPayment: undefined }),
+    );
+
+    const result = await installments.execute(USER_ID, installmentsInput());
+
+    expect(result.isFailure()).toBe(true);
+    expect(result.getError().code).toBe('IDEMPOTENCY_KEY_REUSED');
+  });
+
+  it('installments without initial payment: identical retry still replays', async () => {
+    const { installments, repos } = setup();
+    const input = installmentsInput({ initialPayment: undefined });
+    const first = await installments.execute(USER_ID, input);
+
+    const replay = await installments.execute(USER_ID, input);
+
+    expect(replay.isSuccess()).toBe(true);
+    expect(replay.getValue()).toEqual(first.getValue());
+    expect(repos.saleRepository.register).toHaveBeenCalledTimes(1);
+  });
+
+  it('race fallback: the winner used another payment method -> 409, not the winner sale', async () => {
+    const { cash, holder, repos } = setup();
+    repos.saleRepository.register.mockImplementationOnce(
+      async (sale: Sale, details: SaleDetailDraft[], payments) => {
+        holder.committedByOthers.push({
+          sale: persistSale(WINNER_SALE_ID, sale),
+          details,
+          payments: payments.map((payment: SalePaymentDraft) => ({
+            ...payment,
+            method: PaymentMethodEnum.CASH,
+          })),
+          idempotencyKey: KEY,
+        });
+        return Result.fail(RepositoryError.duplicate());
+      },
+    );
+
+    const result = await cash.execute(
+      USER_ID,
+      cashInput({ paymentMethod: PaymentMethodEnum.TRANSFER }),
+    );
+
+    expect(result.isFailure()).toBe(true);
+    expect(result.getError().code).toBe('IDEMPOTENCY_KEY_REUSED');
+    expect(holder.db.sales).toHaveLength(0);
   });
 });
