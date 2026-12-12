@@ -625,6 +625,9 @@ export class PrismaDashboardRepository implements DashboardRepository {
    * - Expiring soon: active and `end_date <= today + days`, unless another
    *   valid membership covers the day it ends (`start_date <= end_date <
    *   later.end_date`), i.e. the customer already renewed.
+   * - `valid` also keeps only rows ending after today: no result change
+   *   (active rows end after today and a covering renewal ends even later),
+   *   but the expired history is pruned up front.
    */
   private async getMembershipKpis(
     client: DashboardReadClient,
@@ -645,6 +648,7 @@ export class PrismaDashboardRepository implements DashboardRepository {
         JOIN "sales" s ON s."id" = m."sale_id"
         WHERE m."status" <> 'CANCELLED'
           AND s."status" <> 'CANCELLED'
+          AND m."end_date" > ${todayKey}::date
       ),
       active AS (
         SELECT m."customer_id", m."end_date"

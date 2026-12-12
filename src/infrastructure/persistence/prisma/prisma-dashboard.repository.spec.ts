@@ -158,6 +158,18 @@ describe('PrismaDashboardRepository', () => {
       expect(kpis.text).toContain('COUNT(DISTINCT');
       expect(kpis.text).toContain('m."status" <> \'CANCELLED\'');
       expect(kpis.text).toContain('s."status" <> \'CANCELLED\'');
+      // Only memberships still running after today can be active or cover a
+      // renewal, so the CTE prunes the (large) expired history up front.
+      expect(kpis.text).toContain(
+        `AND s."status" <> 'CANCELLED' AND m."end_date" > $?::date ), active AS`,
+      );
+      // Bound params in order: valid CTE today, active start, active end, limit.
+      expect(kpis.values).toEqual([
+        '2026-12-11',
+        '2026-12-11',
+        '2026-12-11',
+        '2026-12-18',
+      ]);
       expect(kpis.text).toContain('m."start_date" <= $?::date');
       expect(kpis.text).toContain('m."end_date" > $?::date');
       // Today and the expiring limit travel as bound parameters.
