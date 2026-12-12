@@ -430,7 +430,7 @@ describe('Sale creation with Idempotency-Key', () => {
       cashRegisterId: CASH_ID,
       customerId: CUSTOMER_ID,
       items: [{ productId: P1, quantity: 1 }],
-      initialPayment: { amount: 30_000, method: PaymentMethodEnum.CARD },
+      initialPayment: { amount: 30_000, method: PaymentMethodEnum.TRANSFER },
       idempotencyKey: KEY,
     };
     const first = await installments.execute(USER_ID, input);
@@ -545,7 +545,7 @@ describe('Sale idempotency: the payment part of the payload is compared', () => 
     cashRegisterId: CASH_ID,
     customerId: CUSTOMER_ID,
     items: [{ productId: P1, quantity: 1 }],
-    initialPayment: { amount: 30_000, method: PaymentMethodEnum.CARD },
+    initialPayment: { amount: 30_000, method: PaymentMethodEnum.TRANSFER },
     idempotencyKey: KEY,
     ...overrides,
   });
@@ -568,7 +568,9 @@ describe('Sale idempotency: the payment part of the payload is compared', () => 
   it.each([
     [
       'different initial amount',
-      { initialPayment: { amount: 50_000, method: PaymentMethodEnum.CARD } },
+      {
+        initialPayment: { amount: 50_000, method: PaymentMethodEnum.TRANSFER },
+      },
     ],
     [
       'different initial method',

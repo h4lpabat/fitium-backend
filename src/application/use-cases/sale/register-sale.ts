@@ -17,6 +17,7 @@ import {
   InventoryMovementTypeEnum,
 } from 'src/domain/entities/inventory-movement.entity';
 import { MembershipPlan } from 'src/domain/entities/membership-plan.entity';
+import { Payment } from 'src/domain/entities/payment.entity';
 import { Membership } from 'src/domain/entities/membership.entity';
 import {
   PaymentMethodEnum,
@@ -303,6 +304,14 @@ export async function registerSale(
       throw fromDomainError(saleResult.getError());
     }
     const sale = saleResult.getValue();
+
+    // Domain rule for new payments (CASH | TRANSFER), checked before any write.
+    for (const payment of resolved.payments) {
+      const methodResult = Payment.validateNewPaymentMethod(payment.method);
+      if (methodResult.isFailure()) {
+        throw fromDomainError(methodResult.getError());
+      }
+    }
 
     const payments: SalePaymentDraft[] = resolved.payments.map((payment) => ({
       cashRegisterId: sale.cashRegisterId,

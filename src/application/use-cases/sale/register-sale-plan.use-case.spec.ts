@@ -402,7 +402,7 @@ describe('registerSale con líneas de plan', () => {
       cashRegisterId: CASH_ID,
       customerId: CUSTOMER_ID,
       items: [{ planId: WEEKLY }],
-      paymentMethod: 'CARD',
+      paymentMethod: 'TRANSFER',
     });
 
     expect(result.isSuccess()).toBe(true);
@@ -702,7 +702,7 @@ describe('Logs de registro de venta con plan', () => {
       cashRegisterId: CASH_ID,
       customerId: CUSTOMER_ID,
       items: [{ planId: WEEKLY }],
-      paymentMethod: 'CARD',
+      paymentMethod: 'TRANSFER',
     });
 
     expect(logger.find('sale.registered')?.data?.memberships).toEqual([

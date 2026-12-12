@@ -285,7 +285,7 @@ describe('CreateCashSaleUseCase', () => {
         { productId: P2, quantity: 3 },
         { productId: P1, quantity: 2 },
       ],
-      paymentMethod: 'CARD',
+      paymentMethod: 'TRANSFER',
     });
 
     expect(holder.db.movements).toHaveLength(2);
@@ -546,7 +546,7 @@ describe('Logs de registro de venta', () => {
         { productId: P1, quantity: 2 },
         { productId: P2, quantity: 1 },
       ],
-      paymentMethod: 'CARD',
+      paymentMethod: 'TRANSFER',
     });
 
     expect(result.isSuccess()).toBe(true);
@@ -560,7 +560,7 @@ describe('Logs de registro de venta', () => {
       total: 250_000,
       paidAmount: 250_000,
       pendingBalance: 0,
-      paymentMethod: PaymentMethodEnum.CARD,
+      paymentMethod: PaymentMethodEnum.TRANSFER,
       cashRegisterId: CASH_ID,
       customerId: null,
       itemCount: 2,
@@ -783,5 +783,58 @@ describe('Esquemas de venta (zod)', () => {
         }).success,
       ).toBe(false);
     }
+  });
+});
+
+describe('Payment method rule for new sales (domain)', () => {
+  it('cash sale paid with CARD -> VALIDATION PAYMENT_METHOD_NOT_ACCEPTED and no writes', async () => {
+    const { cash, holder, repos } = setup();
+
+    const result = await cash.execute(USER_ID, {
+      cashRegisterId: CASH_ID,
+      items: [{ productId: P1, quantity: 1 }],
+      paymentMethod: PaymentMethodEnum.CARD,
+    });
+
+    expect(result.isFailure()).toBe(true);
+    expect(result.getError().kind).toBe('VALIDATION');
+    expect(result.getError().code).toBe('PAYMENT_METHOD_NOT_ACCEPTED');
+    expect(result.getError().message).toBe(
+      'Solo se aceptan pagos en efectivo o transferencia',
+    );
+    expect(repos.productRepository.decreaseStock).not.toHaveBeenCalled();
+    expect(repos.saleRepository.register).not.toHaveBeenCalled();
+    expect(holder.db.sales).toHaveLength(0);
+    expect(holder.db.products[P1].stock).toBe(10);
+  });
+
+  it('installments sale with a CARD initial payment -> VALIDATION PAYMENT_METHOD_NOT_ACCEPTED and no writes', async () => {
+    const { installments, holder, repos } = setup();
+
+    const result = await installments.execute(USER_ID, {
+      cashRegisterId: CASH_ID,
+      customerId: CUSTOMER_ID,
+      items: [{ productId: P1, quantity: 1 }],
+      initialPayment: { amount: 30_000, method: PaymentMethodEnum.CARD },
+    });
+
+    expect(result.isFailure()).toBe(true);
+    expect(result.getError().kind).toBe('VALIDATION');
+    expect(result.getError().code).toBe('PAYMENT_METHOD_NOT_ACCEPTED');
+    expect(repos.productRepository.decreaseStock).not.toHaveBeenCalled();
+    expect(repos.saleRepository.register).not.toHaveBeenCalled();
+    expect(holder.db.sales).toHaveLength(0);
+  });
+
+  it('installments sale without an initial payment is unaffected by the rule', async () => {
+    const { installments } = setup();
+
+    const result = await installments.execute(USER_ID, {
+      cashRegisterId: CASH_ID,
+      customerId: CUSTOMER_ID,
+      items: [{ productId: P1, quantity: 1 }],
+    });
+
+    expect(result.isSuccess()).toBe(true);
   });
 });

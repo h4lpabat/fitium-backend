@@ -1,5 +1,6 @@
 import { Result } from 'src/shared/result';
 import { DomainError } from '../errors/domain.error';
+import { PaymentErrors } from '../errors/payment.errors';
 import { MAX_COP_AMOUNT, isIntegerAmount } from '../value-objects/money.vo';
 import { PaymentMethodEnum } from './sale.entity';
 
@@ -14,10 +15,18 @@ import { PaymentMethodEnum } from './sale.entity';
  *   1 y `MAX_COP_AMOUNT`. Que no supere el saldo pendiente lo valida la venta
  *   (`Sale.registerPayment`), no el pago.
  * - `method`: siempre un valor de `PaymentMethodEnum`.
+ *   New payments only accept `ACCEPTED_NEW_PAYMENT_METHODS` (CASH, TRANSFER);
+ *   historical CARD rows are still rehydrated by `fromPersistence`.
  *
  * La entidad es inmutable: no expone mutaciones (un pago registrado no se
  * edita; si fuera necesario revertirlo se haría con otro movimiento).
  */
+/** Methods a NEW payment may use. `CARD` is kept only for historical rows. */
+export const ACCEPTED_NEW_PAYMENT_METHODS: readonly PaymentMethodEnum[] = [
+  PaymentMethodEnum.CASH,
+  PaymentMethodEnum.TRANSFER,
+];
+
 export class Payment {
   private static readonly MIN_AMOUNT = 1;
 
@@ -126,6 +135,29 @@ export class Payment {
     return Result.ok(value as PaymentMethodEnum);
   }
 
+  /**
+   * Business rule for NEW payments (installments and the payments recorded
+   * with a sale): only `ACCEPTED_NEW_PAYMENT_METHODS`. Never applied when
+   * rehydrating, so historical CARD payments keep loading and summing.
+   */
+  static validateNewPaymentMethod(
+    value: unknown,
+  ): Result<PaymentMethodEnum, DomainError> {
+    const methodResult = Payment.validateMethod(value);
+    if (methodResult.isFailure()) {
+      return methodResult;
+    }
+
+    const method = methodResult.getValue();
+    if (!ACCEPTED_NEW_PAYMENT_METHODS.includes(method)) {
+      return Result.fail(
+        PaymentErrors.methodNotAccepted(method, ACCEPTED_NEW_PAYMENT_METHODS),
+      );
+    }
+
+    return Result.ok(method);
+  }
+
   // ==========================================================================
   // Construcción
   // ==========================================================================
@@ -160,7 +192,7 @@ export class Payment {
       return Result.fail(amountResult.getError());
     }
 
-    const methodResult = Payment.validateMethod(props.method);
+    const methodResult = Payment.validateNewPaymentMethod(props.method);
     if (methodResult.isFailure()) {
       return Result.fail(methodResult.getError());
     }
