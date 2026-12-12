@@ -139,14 +139,23 @@ export interface DashboardMembershipOverview {
   revenueByPlan: DashboardPlanRevenue[];
 }
 
-export interface DashboardRepository {
-  getPeriodTotals(
-    range: DashboardRange,
-  ): Promise<Result<DashboardPeriodTotals, RepositoryError>>;
+/** Everything the summary reads, taken from one consistent snapshot. */
+export interface DashboardSummaryData {
+  current: DashboardPeriodTotals;
+  previous: DashboardPeriodTotals;
+  snapshot: DashboardBusinessSnapshot;
+}
 
-  getBusinessSnapshot(
+export interface DashboardRepository {
+  /**
+   * Period totals for `range` and `previousRange` plus the business snapshot,
+   * all read in one consistent (REPEATABLE READ, read-only) transaction.
+   */
+  getSummaryData(
+    range: DashboardRange,
+    previousRange: DashboardRange,
     options: DashboardSnapshotOptions,
-  ): Promise<Result<DashboardBusinessSnapshot, RepositoryError>>;
+  ): Promise<Result<DashboardSummaryData, RepositoryError>>;
 
   getRevenueSeries(
     range: DashboardRange,

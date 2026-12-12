@@ -13,12 +13,14 @@ import {
   DashboardRevenueBucket,
   DashboardSnapshotOptions,
   DashboardStockOverview,
+  DashboardSummaryData,
   DashboardTopProduct,
 } from 'src/domain/repositories/dashboard.repository';
 import { RepositoryError } from 'src/domain/errors/repository.error';
 import {
   MembershipStatus,
   PaymentMethod,
+  Prisma,
   SaleStatus,
 } from 'src/generated/prisma/client';
 import { PrismaService } from 'src/prisma/prisma.service';
@@ -33,6 +35,9 @@ import { mapPrismaError } from './prisma-error.mapper';
 
 const DASHBOARD_ENTITY = 'DASHBOARD';
 const DAY_MS = 24 * 60 * 60 * 1000;
+
+/** Root client or the client of an interactive transaction. */
+type DashboardReadClient = Prisma.TransactionClient;
 
 const METHOD_NAMES: Record<PaymentMethod, DashboardPaymentMethod> = {
   [PaymentMethod.CASH]: 'CASH',
@@ -58,132 +63,149 @@ const METHOD_NAMES: Record<PaymentMethod, DashboardPaymentMethod> = {
 export class PrismaDashboardRepository implements DashboardRepository {
   constructor(private readonly _prismaService: PrismaService) {}
 
-  async getPeriodTotals(
+  /**
+   * Everything `GET /dashboard/summary` reads, from ONE consistent snapshot:
+   * a read-only REPEATABLE READ transaction (same approach as the
+   * cash-register summary). Without it, a sale committed between two of the
+   * ~16 queries could show up in `salesTotal` but not in `paymentsReceived`.
+   * Queries run one after another: an interactive transaction client does
+   * not accept parallel queries.
+   */
+  async getSummaryData(
     range: DashboardRange,
-  ): Promise<Result<DashboardPeriodTotals, RepositoryError>> {
-    const rangeError = this.validateRange(range);
-    if (rangeError !== null) {
-      return Result.fail(rangeError);
+    previousRange: DashboardRange,
+    options: DashboardSnapshotOptions,
+  ): Promise<Result<DashboardSummaryData, RepositoryError>> {
+    const inputError =
+      this.validateRange(range) ??
+      this.validateRange(previousRange) ??
+      this.validateSnapshotOptions(options);
+    if (inputError !== null) {
+      return Result.fail(inputError);
     }
 
     try {
-      const [payments, saleGroups, newCustomers] = await Promise.all([
-        this._prismaService.payment.aggregate({
-          _sum: { amount: true },
-          where: {
-            createdAt: { gte: range.start, lte: range.end },
-            sale: { status: { not: SaleStatus.CANCELLED } },
-          },
-        }),
-        this._prismaService.sale.groupBy({
-          by: ['status'],
-          _count: { _all: true },
-          _sum: { total: true, pendingBalance: true },
-          where: {
-            createdAt: { gte: range.start, lte: range.end },
-          },
-        }),
-        this._prismaService.customer.count({
-          where: {
-            createdAt: { gte: range.start, lte: range.end },
-          },
-        }),
-      ]);
+      const data = await this._prismaService.$transaction(
+        async (tx) => {
+          // Prisma has no "read only" option: it is set on the transaction
+          // itself (PostgreSQL allows it before the first write).
+          await tx.$executeRaw`SET TRANSACTION READ ONLY`;
 
-      let salesTotal = 0;
-      let salesCount = 0;
-      let paidSalesCount = 0;
-      let pendingSalesCount = 0;
-      let cancelledSalesCount = 0;
-      let pendingBalance = 0;
+          const current = await this.readPeriodTotals(tx, range);
+          const previous = await this.readPeriodTotals(tx, previousRange);
+          const snapshot = await this.readBusinessSnapshot(tx, options);
 
-      for (const group of saleGroups) {
-        const count = toNumber(group._count._all);
+          return { current, previous, snapshot };
+        },
+        { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead },
+      );
 
-        if (group.status === SaleStatus.CANCELLED) {
-          cancelledSalesCount += count;
-          continue;
-        }
-
-        salesCount += count;
-        salesTotal += toNumber(group._sum.total);
-
-        if (group.status === SaleStatus.PAID) {
-          paidSalesCount += count;
-        } else if (group.status === SaleStatus.PENDING) {
-          pendingSalesCount += count;
-          pendingBalance += toNumber(group._sum.pendingBalance);
-        }
-      }
-
-      return Result.ok({
-        paymentsReceived: toNumber(payments._sum.amount),
-        salesTotal,
-        salesCount,
-        paidSalesCount,
-        pendingSalesCount,
-        cancelledSalesCount,
-        pendingBalance,
-        newCustomers: toNumber(newCustomers),
-      });
+      return Result.ok(data);
     } catch (error) {
-      return this.failure(error, 'Error calculando los totales del periodo');
+      return this.failure(error, 'Error calculando el resumen del dashboard');
     }
   }
 
-  async getBusinessSnapshot(
+  private async readPeriodTotals(
+    client: DashboardReadClient,
+    range: DashboardRange,
+  ): Promise<DashboardPeriodTotals> {
+    const payments = await client.payment.aggregate({
+      _sum: { amount: true },
+      where: {
+        createdAt: { gte: range.start, lte: range.end },
+        sale: { status: { not: SaleStatus.CANCELLED } },
+      },
+    });
+    const saleGroups = await client.sale.groupBy({
+      by: ['status'],
+      _count: { _all: true },
+      _sum: { total: true, pendingBalance: true },
+      where: {
+        createdAt: { gte: range.start, lte: range.end },
+      },
+    });
+    const newCustomers = await client.customer.count({
+      where: {
+        createdAt: { gte: range.start, lte: range.end },
+      },
+    });
+
+    let salesTotal = 0;
+    let salesCount = 0;
+    let paidSalesCount = 0;
+    let pendingSalesCount = 0;
+    let cancelledSalesCount = 0;
+    let pendingBalance = 0;
+
+    for (const group of saleGroups) {
+      const count = toNumber(group._count._all);
+
+      if (group.status === SaleStatus.CANCELLED) {
+        cancelledSalesCount += count;
+        continue;
+      }
+
+      salesCount += count;
+      salesTotal += toNumber(group._sum.total);
+
+      if (group.status === SaleStatus.PAID) {
+        paidSalesCount += count;
+      } else if (group.status === SaleStatus.PENDING) {
+        pendingSalesCount += count;
+        pendingBalance += toNumber(group._sum.pendingBalance);
+      }
+    }
+
+    return {
+      paymentsReceived: toNumber(payments._sum.amount),
+      salesTotal,
+      salesCount,
+      paidSalesCount,
+      pendingSalesCount,
+      cancelledSalesCount,
+      pendingBalance,
+      newCustomers: toNumber(newCustomers),
+    };
+  }
+
+  private async readBusinessSnapshot(
+    client: DashboardReadClient,
     options: DashboardSnapshotOptions,
-  ): Promise<Result<DashboardBusinessSnapshot, RepositoryError>> {
-    const optionsError = this.validateSnapshotOptions(options);
-    if (optionsError !== null) {
-      return Result.fail(optionsError);
-    }
+  ): Promise<DashboardBusinessSnapshot> {
+    const receivable = await client.sale.aggregate({
+      _sum: { pendingBalance: true },
+      where: { status: SaleStatus.PENDING },
+    });
+    const membershipKpis = await this.getMembershipKpis(
+      client,
+      options.expiringSoonDays,
+    );
+    const totalProducts = await client.product.count();
+    const activeProducts = await client.product.count({
+      where: { isActive: true },
+    });
+    const outOfStockProducts = await client.product.count({
+      where: { isActive: true, stock: 0 },
+    });
+    const lowStockProducts = await client.product.count({
+      where: {
+        isActive: true,
+        stock: { gt: 0, lte: options.lowStockThreshold },
+      },
+    });
+    const inventoryValue = await this.getInventoryValue(client);
 
-    try {
-      const [
-        receivable,
-        membershipKpis,
-        totalProducts,
-        activeProducts,
-        outOfStockProducts,
-        lowStockProducts,
-        inventoryValue,
-      ] = await Promise.all([
-        this._prismaService.sale.aggregate({
-          _sum: { pendingBalance: true },
-          where: { status: SaleStatus.PENDING },
-        }),
-        this.getMembershipKpis(options.expiringSoonDays),
-        this._prismaService.product.count(),
-        this._prismaService.product.count({ where: { isActive: true } }),
-        this._prismaService.product.count({
-          where: { isActive: true, stock: 0 },
-        }),
-        this._prismaService.product.count({
-          where: {
-            isActive: true,
-            stock: { gt: 0, lte: options.lowStockThreshold },
-          },
-        }),
-        this.getInventoryValue(),
-      ]);
-
-      return Result.ok({
-        accountsReceivable: toNumber(receivable._sum.pendingBalance),
-        activeMemberships: membershipKpis.activeCount,
-        expiringSoonMemberships: membershipKpis.expiringSoonCount,
-        totalProducts: toNumber(totalProducts),
-        activeProducts: toNumber(activeProducts),
-        outOfStockProducts: toNumber(outOfStockProducts),
-        lowStockProducts: toNumber(lowStockProducts),
-        inventoryValue,
-      });
-    } catch (error) {
-      return this.failure(
-        error,
-        'Error calculando el estado actual del negocio',
-      );
-    }
+    return {
+      accountsReceivable: toNumber(receivable._sum.pendingBalance),
+      activeMemberships: membershipKpis.activeCount,
+      expiringSoonMemberships: membershipKpis.expiringSoonCount,
+      totalProducts: toNumber(totalProducts),
+      activeProducts: toNumber(activeProducts),
+      outOfStockProducts: toNumber(outOfStockProducts),
+      lowStockProducts: toNumber(lowStockProducts),
+      inventoryValue,
+    };
   }
 
   async getRevenueSeries(
@@ -478,7 +500,7 @@ export class PrismaDashboardRepository implements DashboardRepository {
         this._prismaService.product.count({
           where: { isActive: true, stock: { gt: 0, lte: threshold } },
         }),
-        this.getInventoryValue(),
+        this.getInventoryValue(this._prismaService),
         this._prismaService.product.findMany({
           where: { isActive: true, stock: { lte: threshold } },
           orderBy: [{ stock: 'asc' }, { name: 'asc' }],
@@ -531,7 +553,7 @@ export class PrismaDashboardRepository implements DashboardRepository {
     try {
       const [membershipKpis, newCount, cancelledCount, plans] =
         await Promise.all([
-          this.getMembershipKpis(expiringDays),
+          this.getMembershipKpis(this._prismaService, expiringDays),
           this._prismaService.membership.count({
             where: {
               createdAt: { gte: range.start, lte: range.end },
@@ -601,6 +623,7 @@ export class PrismaDashboardRepository implements DashboardRepository {
    *   later.end_date`), i.e. the customer already renewed.
    */
   private async getMembershipKpis(
+    client: DashboardReadClient,
     expiringDays: number,
   ): Promise<{ activeCount: number; expiringSoonCount: number }> {
     const today = bogotaToday();
@@ -609,7 +632,7 @@ export class PrismaDashboardRepository implements DashboardRepository {
       new Date(today.getTime() + expiringDays * DAY_MS),
     );
 
-    const rows = await this._prismaService.$queryRaw<
+    const rows = await client.$queryRaw<
       Array<{ active_count: bigint; expiring_soon_count: bigint }>
     >`
       WITH valid AS (
@@ -649,8 +672,10 @@ export class PrismaDashboardRepository implements DashboardRepository {
   }
 
   /** Σ stock × price de los productos activos, en bigint para no desbordar. */
-  private async getInventoryValue(): Promise<number> {
-    const rows = await this._prismaService.$queryRaw<Array<{ value: bigint }>>`
+  private async getInventoryValue(
+    client: DashboardReadClient,
+  ): Promise<number> {
+    const rows = await client.$queryRaw<Array<{ value: bigint }>>`
       SELECT COALESCE(SUM("stock"::bigint * "price"::bigint), 0)::bigint AS value
       FROM "products"
       WHERE "is_active" = true

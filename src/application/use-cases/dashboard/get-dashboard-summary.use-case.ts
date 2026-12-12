@@ -33,28 +33,20 @@ export class GetDashboardSummaryUseCase {
     const range = rangeResult.getValue();
     const previousRange = previousDashboardRange(range);
 
-    const [currentResult, previousResult, snapshotResult] = await Promise.all([
-      this._repository.getPeriodTotals(range),
-      this._repository.getPeriodTotals(previousRange),
-      this._repository.getBusinessSnapshot({
+    // One repository call: the three reads share a consistent snapshot.
+    const dataResult = await this._repository.getSummaryData(
+      range,
+      previousRange,
+      {
         lowStockThreshold: DEFAULT_LOW_STOCK_THRESHOLD,
         expiringSoonDays: DEFAULT_EXPIRING_SOON_DAYS,
-      }),
-    ]);
-
-    if (currentResult.isFailure()) {
-      return Result.fail(fromRepositoryError(currentResult.getError()));
-    }
-    if (previousResult.isFailure()) {
-      return Result.fail(fromRepositoryError(previousResult.getError()));
-    }
-    if (snapshotResult.isFailure()) {
-      return Result.fail(fromRepositoryError(snapshotResult.getError()));
+      },
+    );
+    if (dataResult.isFailure()) {
+      return Result.fail(fromRepositoryError(dataResult.getError()));
     }
 
-    const current = currentResult.getValue();
-    const previous = previousResult.getValue();
-    const snapshot = snapshotResult.getValue();
+    const { current, previous, snapshot } = dataResult.getValue();
     const averageTicket =
       current.salesCount > 0
         ? Math.round(current.salesTotal / current.salesCount)

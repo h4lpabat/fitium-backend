@@ -1,4 +1,10 @@
+import { RepositoryError } from 'src/domain/errors/repository.error';
+import {
+  DashboardBusinessSnapshot,
+  DashboardPeriodTotals,
+} from 'src/domain/repositories/dashboard.repository';
 import { PrismaService } from 'src/prisma/prisma.service';
+import { Result } from 'src/shared/result';
 import { DashboardRange } from 'src/shared/dashboard-period';
 import { PrismaDashboardRepository } from './prisma-dashboard.repository';
 
@@ -14,6 +20,14 @@ const RANGE: DashboardRange = {
   end: new Date('2026-12-01T04:59:59.999Z'),
 };
 
+/** The 30 days right before RANGE (what the summary compares against). */
+const PREVIOUS_RANGE: DashboardRange = {
+  start: new Date('2026-10-02T05:00:00.000Z'),
+  end: new Date('2026-11-01T04:59:59.999Z'),
+};
+
+const SNAPSHOT_OPTIONS = { lowStockThreshold: 5, expiringSoonDays: 7 };
+
 type RawRows = Array<Record<string, unknown>>;
 
 function setup() {
@@ -24,7 +38,21 @@ function setup() {
     customer: { count: jest.fn() },
     product: { count: jest.fn(), findMany: jest.fn() },
     membership: { count: jest.fn() },
+    $executeRaw: jest.fn(async () => 0),
+    // Runs the work on the same mock, so each query mock serves both the
+    // root client and the transaction client.
+    $transaction: jest.fn(async (work: (client: unknown) => Promise<unknown>) =>
+      work(prisma),
+    ),
   };
+
+  // Neutral answers so every summary read succeeds unless a test overrides
+  // the query it is about.
+  prisma.payment.aggregate.mockResolvedValue({ _sum: { amount: 0 } });
+  prisma.sale.groupBy.mockResolvedValue([]);
+  prisma.sale.aggregate.mockResolvedValue({ _sum: { pendingBalance: 0 } });
+  prisma.customer.count.mockResolvedValue(0);
+  prisma.product.count.mockResolvedValue(0);
 
   /**
    * Answers each raw query by its SQL text so the tests do not depend on the
@@ -58,6 +86,40 @@ function rawCallsContaining(
     .filter((sql) => sql.text.includes(fragment));
 }
 
+/** Current-period totals of the summary read (the old getPeriodTotals). */
+async function summaryCurrent(
+  repository: PrismaDashboardRepository,
+  range: DashboardRange,
+) {
+  const result = await repository.getSummaryData(
+    range,
+    PREVIOUS_RANGE,
+    SNAPSHOT_OPTIONS,
+  );
+  return result.isFailure()
+    ? Result.fail<DashboardPeriodTotals, RepositoryError>(result.getError())
+    : Result.ok<DashboardPeriodTotals, RepositoryError>(
+        result.getValue().current,
+      );
+}
+
+/** Business snapshot of the summary read (the old getBusinessSnapshot). */
+async function summarySnapshot(
+  repository: PrismaDashboardRepository,
+  options: { lowStockThreshold: number; expiringSoonDays: number },
+) {
+  const result = await repository.getSummaryData(
+    RANGE,
+    PREVIOUS_RANGE,
+    options,
+  );
+  return result.isFailure()
+    ? Result.fail<DashboardBusinessSnapshot, RepositoryError>(result.getError())
+    : Result.ok<DashboardBusinessSnapshot, RepositoryError>(
+        result.getValue().snapshot,
+      );
+}
+
 describe('PrismaDashboardRepository', () => {
   afterEach(() => {
     jest.useRealTimers();
@@ -80,7 +142,7 @@ describe('PrismaDashboardRepository', () => {
         rows: [{ active_count: 42n, expiring_soon_count: 6n }],
       });
 
-      const result = await repository.getBusinessSnapshot({
+      const result = await summarySnapshot(repository, {
         lowStockThreshold: 5,
         expiringSoonDays: 7,
       });
@@ -116,7 +178,7 @@ describe('PrismaDashboardRepository', () => {
         rows: [{ active_count: 1n, expiring_soon_count: 0n }],
       });
 
-      await repository.getBusinessSnapshot({
+      await summarySnapshot(repository, {
         lowStockThreshold: 5,
         expiringSoonDays: 3,
       });
@@ -141,7 +203,7 @@ describe('PrismaDashboardRepository', () => {
         rows: [{ active_count: 0n, expiring_soon_count: 0n }],
       });
 
-      await repository.getBusinessSnapshot({
+      await summarySnapshot(repository, {
         lowStockThreshold: 5,
         expiringSoonDays: 7,
       });
@@ -184,7 +246,7 @@ describe('PrismaDashboardRepository', () => {
     });
   });
 
-  describe('getPeriodTotals', () => {
+  describe('getSummaryData: period totals', () => {
     function mockTotals(prisma: ReturnType<typeof setup>['prisma']) {
       prisma.payment.aggregate.mockResolvedValue({ _sum: { amount: 700_000 } });
       prisma.sale.groupBy.mockResolvedValue([
@@ -211,7 +273,7 @@ describe('PrismaDashboardRepository', () => {
       const { repository, prisma } = setup();
       mockTotals(prisma);
 
-      await repository.getPeriodTotals(RANGE);
+      await summaryCurrent(repository, RANGE);
 
       expect(prisma.payment.aggregate).toHaveBeenCalledWith({
         _sum: { amount: true },
@@ -234,7 +296,7 @@ describe('PrismaDashboardRepository', () => {
       const { repository, prisma } = setup();
       mockTotals(prisma);
 
-      const result = await repository.getPeriodTotals(RANGE);
+      const result = await summaryCurrent(repository, RANGE);
 
       expect(result.getValue()).toEqual({
         paymentsReceived: 700_000,
@@ -251,7 +313,7 @@ describe('PrismaDashboardRepository', () => {
     it('an inverted range fails with VALIDATION without querying', async () => {
       const { repository, prisma } = setup();
 
-      const result = await repository.getPeriodTotals({
+      const result = await summaryCurrent(repository, {
         start: RANGE.end,
         end: RANGE.start,
       });
@@ -265,13 +327,13 @@ describe('PrismaDashboardRepository', () => {
       mockTotals(prisma);
       prisma.payment.aggregate.mockRejectedValue(new Error('connection lost'));
 
-      const result = await repository.getPeriodTotals(RANGE);
+      const result = await summaryCurrent(repository, RANGE);
 
       expect(result.isFailure()).toBe(true);
     });
   });
 
-  describe('getBusinessSnapshot (stock and receivables)', () => {
+  describe('getSummaryData: snapshot (stock and receivables)', () => {
     it('accounts receivable sums only PENDING sales; inventory value is stock x price in bigint', async () => {
       jest.useFakeTimers({ now: new Date('2026-12-11T15:00:00.000Z') });
       const { repository, prisma, rawAnswers } = setup();
@@ -281,7 +343,7 @@ describe('PrismaDashboardRepository', () => {
       prisma.product.count.mockResolvedValue(0);
       rawAnswers.push({ match: 'AS value', rows: [{ value: 5_500_000n }] });
 
-      const result = await repository.getBusinessSnapshot({
+      const result = await summarySnapshot(repository, {
         lowStockThreshold: 5,
         expiringSoonDays: 7,
       });
@@ -305,7 +367,7 @@ describe('PrismaDashboardRepository', () => {
     it('rejects an out-of-range threshold without querying', async () => {
       const { repository, prisma } = setup();
 
-      const result = await repository.getBusinessSnapshot({
+      const result = await summarySnapshot(repository, {
         lowStockThreshold: -1,
         expiringSoonDays: 7,
       });
@@ -574,6 +636,99 @@ describe('PrismaDashboardRepository', () => {
 
       expect(result.getError().code).toBe('VALIDATION');
       expect(prisma.$queryRaw).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('getSummaryData: consistent snapshot (D6)', () => {
+    function mockEverything(prisma: ReturnType<typeof setup>['prisma']) {
+      prisma.payment.aggregate.mockResolvedValue({ _sum: { amount: 0 } });
+      prisma.sale.groupBy.mockResolvedValue([]);
+      prisma.customer.count.mockResolvedValue(0);
+      prisma.sale.aggregate.mockResolvedValue({ _sum: { pendingBalance: 0 } });
+      prisma.product.count.mockResolvedValue(0);
+    }
+
+    it('runs every read inside one read-only REPEATABLE READ transaction', async () => {
+      const { repository, prisma } = setup();
+      mockEverything(prisma);
+      prisma.$transaction.mockImplementation(
+        async (work: (client: unknown) => Promise<unknown>) => {
+          // Nothing may be read before the transaction starts.
+          expect(prisma.payment.aggregate).not.toHaveBeenCalled();
+          return work(prisma);
+        },
+      );
+
+      const result = await repository.getSummaryData(
+        RANGE,
+        PREVIOUS_RANGE,
+        SNAPSHOT_OPTIONS,
+      );
+
+      expect(result.isSuccess()).toBe(true);
+      expect(prisma.$transaction).toHaveBeenCalledTimes(1);
+      expect(prisma.$transaction).toHaveBeenCalledWith(expect.any(Function), {
+        isolationLevel: 'RepeatableRead',
+      });
+      const [readOnly] = prisma.$executeRaw.mock.calls as unknown as Array<
+        [TemplateStringsArray]
+      >;
+      expect(readOnly[0].join('')).toBe('SET TRANSACTION READ ONLY');
+      // Current and previous period totals.
+      expect(prisma.payment.aggregate).toHaveBeenCalledTimes(2);
+      expect(prisma.payment.aggregate).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: expect.objectContaining({
+            createdAt: { gte: PREVIOUS_RANGE.start, lte: PREVIOUS_RANGE.end },
+          }),
+        }),
+      );
+    });
+
+    it('issues the queries one after another (an interactive transaction client is not parallel-safe)', async () => {
+      const { repository, prisma } = setup();
+      mockEverything(prisma);
+      let inFlight = 0;
+      let maxInFlight = 0;
+      const track =
+        <T>(value: T) =>
+        async () => {
+          inFlight += 1;
+          maxInFlight = Math.max(maxInFlight, inFlight);
+          await Promise.resolve();
+          inFlight -= 1;
+          return value;
+        };
+      prisma.payment.aggregate.mockImplementation(
+        track({ _sum: { amount: 0 } }),
+      );
+      prisma.sale.groupBy.mockImplementation(track([]));
+      prisma.customer.count.mockImplementation(track(0));
+      prisma.product.count.mockImplementation(track(0));
+      prisma.$queryRaw.mockImplementation(track([]));
+
+      await repository.getSummaryData(RANGE, PREVIOUS_RANGE, SNAPSHOT_OPTIONS);
+
+      expect(maxInFlight).toBe(1);
+    });
+
+    it('validates ranges and options before opening the transaction', async () => {
+      const { repository, prisma } = setup();
+
+      const invertedPrevious = await repository.getSummaryData(
+        RANGE,
+        { start: PREVIOUS_RANGE.end, end: PREVIOUS_RANGE.start },
+        SNAPSHOT_OPTIONS,
+      );
+      const badOptions = await repository.getSummaryData(
+        RANGE,
+        PREVIOUS_RANGE,
+        { lowStockThreshold: 5, expiringSoonDays: 0 },
+      );
+
+      expect(invertedPrevious.getError().code).toBe('VALIDATION');
+      expect(badOptions.getError().code).toBe('VALIDATION');
+      expect(prisma.$transaction).not.toHaveBeenCalled();
     });
   });
 });

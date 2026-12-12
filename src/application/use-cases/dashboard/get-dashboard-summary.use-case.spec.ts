@@ -4,6 +4,7 @@ import {
   DashboardBusinessSnapshot,
   DashboardPeriodTotals,
   DashboardRepository,
+  DashboardSummaryData,
 } from 'src/domain/repositories/dashboard.repository';
 import { Result } from 'src/shared/result';
 import { GetDashboardSummaryUseCase } from './get-dashboard-summary.use-case';
@@ -42,27 +43,20 @@ const SNAPSHOT: DashboardBusinessSnapshot = {
 };
 
 function setup(options?: {
-  current?: Result<DashboardPeriodTotals, RepositoryError>;
-  previous?: Result<DashboardPeriodTotals, RepositoryError>;
-  snapshot?: Result<DashboardBusinessSnapshot, RepositoryError>;
+  current?: DashboardPeriodTotals;
+  previous?: DashboardPeriodTotals;
+  failure?: RepositoryError;
 }) {
   const repository = {
-    getPeriodTotals: jest
-      .fn()
-      .mockResolvedValueOnce(
-        options?.current ??
-          Result.ok<DashboardPeriodTotals, RepositoryError>(CURRENT),
-      )
-      .mockResolvedValueOnce(
-        options?.previous ??
-          Result.ok<DashboardPeriodTotals, RepositoryError>(PREVIOUS),
-      ),
-    getBusinessSnapshot: jest
-      .fn()
-      .mockResolvedValue(
-        options?.snapshot ??
-          Result.ok<DashboardBusinessSnapshot, RepositoryError>(SNAPSHOT),
-      ),
+    getSummaryData: jest.fn().mockResolvedValue(
+      options?.failure !== undefined
+        ? Result.fail<DashboardSummaryData, RepositoryError>(options.failure)
+        : Result.ok<DashboardSummaryData, RepositoryError>({
+            current: options?.current ?? CURRENT,
+            previous: options?.previous ?? PREVIOUS,
+            snapshot: SNAPSHOT,
+          }),
+    ),
   };
 
   return {
@@ -121,19 +115,9 @@ describe('GetDashboardSummaryUseCase', () => {
   });
 
   it('redondea el ticket promedio a pesos enteros', async () => {
-    const { useCase, repository } = setup();
-    repository.getPeriodTotals
-      .mockReset()
-      .mockResolvedValueOnce(
-        Result.ok<DashboardPeriodTotals, RepositoryError>({
-          ...CURRENT,
-          salesTotal: 100,
-          salesCount: 3,
-        }),
-      )
-      .mockResolvedValueOnce(
-        Result.ok<DashboardPeriodTotals, RepositoryError>(PREVIOUS),
-      );
+    const { useCase } = setup({
+      current: { ...CURRENT, salesTotal: 100, salesCount: 3 },
+    });
 
     const summary = (await useCase.execute({})).getValue();
 
@@ -141,19 +125,9 @@ describe('GetDashboardSummaryUseCase', () => {
   });
 
   it('vale 0 el ticket promedio si no hubo ventas', async () => {
-    const { useCase, repository } = setup();
-    repository.getPeriodTotals
-      .mockReset()
-      .mockResolvedValueOnce(
-        Result.ok<DashboardPeriodTotals, RepositoryError>({
-          ...CURRENT,
-          salesTotal: 0,
-          salesCount: 0,
-        }),
-      )
-      .mockResolvedValueOnce(
-        Result.ok<DashboardPeriodTotals, RepositoryError>(PREVIOUS),
-      );
+    const { useCase } = setup({
+      current: { ...CURRENT, salesTotal: 0, salesCount: 0 },
+    });
 
     const summary = (await useCase.execute({})).getValue();
 
@@ -161,11 +135,7 @@ describe('GetDashboardSummaryUseCase', () => {
   });
 
   it('propaga un fallo del repositorio como error de aplicación', async () => {
-    const { useCase } = setup({
-      current: Result.fail<DashboardPeriodTotals, RepositoryError>(
-        RepositoryError.unavailable(),
-      ),
-    });
+    const { useCase } = setup({ failure: RepositoryError.unavailable() });
 
     const result = await useCase.execute({});
 
@@ -183,6 +153,29 @@ describe('GetDashboardSummaryUseCase', () => {
 
     expect(result.isFailure()).toBe(true);
     expect(result.getError().code).toBe(DashboardErrorCode.INVALID_RANGE);
-    expect(repository.getPeriodTotals).not.toHaveBeenCalled();
+    expect(repository.getSummaryData).not.toHaveBeenCalled();
+  });
+
+  it('reads current period, previous period and snapshot in ONE repository call (one consistent snapshot)', async () => {
+    const { useCase, repository } = setup();
+
+    await useCase.execute({
+      startDate: new Date('2026-11-01T05:00:00.000Z'),
+      endDate: new Date('2026-12-01T04:59:59.999Z'),
+    });
+
+    expect(repository.getSummaryData).toHaveBeenCalledTimes(1);
+    expect(repository.getSummaryData).toHaveBeenCalledWith(
+      {
+        start: new Date('2026-11-01T05:00:00.000Z'),
+        end: new Date('2026-12-01T04:59:59.999Z'),
+      },
+      // Same 30-day length, ending 1 ms before the current period.
+      {
+        start: new Date('2026-10-02T05:00:00.000Z'),
+        end: new Date('2026-11-01T04:59:59.999Z'),
+      },
+      { lowStockThreshold: 5, expiringSoonDays: 7 },
+    );
   });
 });
