@@ -4,6 +4,12 @@ import {
   DEFAULT_LOW_STOCK_THRESHOLD,
   MAX_DASHBOARD_LIMIT,
 } from 'src/application/use-cases/dashboard/dashboard.constants';
+import { rangeLimitMessage } from 'src/application/use-cases/dashboard/dashboard-range';
+import {
+  DashboardGranularity,
+  dashboardRangeLimitViolation,
+  isDashboardYearAllowed,
+} from 'src/shared/dashboard-period';
 import { z } from 'zod';
 import {
   bogotaDateFilter,
@@ -20,9 +26,52 @@ const rangeFields = {
   endDate: bogotaDateFilter('end', 'La fecha final no es válida'),
 };
 
+/**
+ * Size guard on the dates actually sent (D1): years 2000..2100 and at most
+ * 366 days for `day` series or 5 years otherwise. A missing end defaults to
+ * today in the use case, which repeats the guard on the resolved range.
+ */
+function checkRangeLimits(
+  data: {
+    startDate?: Date;
+    endDate?: Date;
+    granularity?: DashboardGranularity;
+  },
+  ctx: z.RefinementCtx,
+): void {
+  for (const field of ['startDate', 'endDate'] as const) {
+    const date = data[field];
+    if (date !== undefined && !isDashboardYearAllowed(date)) {
+      ctx.addIssue({
+        code: 'custom',
+        message: rangeLimitMessage('YEAR_OUT_OF_BOUNDS'),
+        path: [field],
+      });
+      return;
+    }
+  }
+
+  if (data.startDate === undefined || data.endDate === undefined) {
+    return;
+  }
+
+  const violation = dashboardRangeLimitViolation(
+    { start: data.startDate, end: data.endDate },
+    data.granularity,
+  );
+  if (violation !== null) {
+    ctx.addIssue({
+      code: 'custom',
+      message: rangeLimitMessage(violation, data.granularity),
+      path: ['endDate'],
+    });
+  }
+}
+
 export const DashboardRangeSchema = z
   .strictObject({ ...rangeFields })
-  .refine(isDateRangeOrdered, DATE_RANGE_ORDER_ISSUE);
+  .refine(isDateRangeOrdered, DATE_RANGE_ORDER_ISSUE)
+  .superRefine(checkRangeLimits);
 
 export type DashboardRangeQueryDto = z.infer<typeof DashboardRangeSchema>;
 
@@ -36,7 +85,8 @@ export const DashboardSeriesSchema = z
       })
       .default('day'),
   })
-  .refine(isDateRangeOrdered, DATE_RANGE_ORDER_ISSUE);
+  .refine(isDateRangeOrdered, DATE_RANGE_ORDER_ISSUE)
+  .superRefine(checkRangeLimits);
 
 export type DashboardSeriesQueryDto = z.infer<typeof DashboardSeriesSchema>;
 
@@ -53,7 +103,8 @@ export const DashboardTopProductsSchema = z
       })
       .default(DEFAULT_DASHBOARD_LIMIT),
   })
-  .refine(isDateRangeOrdered, DATE_RANGE_ORDER_ISSUE);
+  .refine(isDateRangeOrdered, DATE_RANGE_ORDER_ISSUE)
+  .superRefine(checkRangeLimits);
 
 export type DashboardTopProductsQueryDto = z.infer<
   typeof DashboardTopProductsSchema
@@ -92,7 +143,8 @@ export const DashboardMembershipsSchema = z
       .max(365, { message: 'Los días para vencer no pueden superar 365' })
       .default(DEFAULT_EXPIRING_SOON_DAYS),
   })
-  .refine(isDateRangeOrdered, DATE_RANGE_ORDER_ISSUE);
+  .refine(isDateRangeOrdered, DATE_RANGE_ORDER_ISSUE)
+  .superRefine(checkRangeLimits);
 
 export type DashboardMembershipsQueryDto = z.infer<
   typeof DashboardMembershipsSchema

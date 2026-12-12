@@ -140,3 +140,58 @@ export function bucketKeys(
 
   return keys;
 }
+
+/** Earliest and latest calendar year the dashboard accepts. */
+export const MIN_DASHBOARD_YEAR = 2000;
+export const MAX_DASHBOARD_YEAR = 2100;
+
+/** Longest daily series: one (leap) year of zero-filled points. */
+export const MAX_DAILY_RANGE_DAYS = 366;
+
+/** Longest range for week/month series and non-series endpoints: 5 years. */
+export const MAX_RANGE_DAYS = 5 * 365 + 2;
+
+export type DashboardRangeLimitViolation =
+  'YEAR_OUT_OF_BOUNDS' | 'RANGE_TOO_LONG';
+
+/** Inclusive number of Bogota calendar days covered by the range. */
+export function dashboardRangeDays(range: DashboardRange): number {
+  const firstDay = bogotaCalendarDay(range.start).getTime();
+  const lastDay = bogotaCalendarDay(range.end).getTime();
+
+  return Math.round((lastDay - firstDay) / DAY_MS) + 1;
+}
+
+/**
+ * Checks the size guard of a dashboard range. Without it a single request
+ * (e.g. year 0100 to 9999 by day) builds millions of zero-filled points on the
+ * event loop and blocks the whole API.
+ *
+ * - `day` granularity: at most `MAX_DAILY_RANGE_DAYS`.
+ * - `week` / `month` / no granularity: at most `MAX_RANGE_DAYS`.
+ * - Both ends must fall in Bogota years `MIN_DASHBOARD_YEAR..MAX_DASHBOARD_YEAR`.
+ *
+ * Assumes an ordered range (`isDashboardRangeOrdered`).
+ */
+export function dashboardRangeLimitViolation(
+  range: DashboardRange,
+  granularity?: DashboardGranularity,
+): DashboardRangeLimitViolation | null {
+  if (
+    !isDashboardYearAllowed(range.start) ||
+    !isDashboardYearAllowed(range.end)
+  ) {
+    return 'YEAR_OUT_OF_BOUNDS';
+  }
+
+  const maxDays = granularity === 'day' ? MAX_DAILY_RANGE_DAYS : MAX_RANGE_DAYS;
+
+  return dashboardRangeDays(range) > maxDays ? 'RANGE_TOO_LONG' : null;
+}
+
+/** `true` if the Bogota calendar year of the instant is within the window. */
+export function isDashboardYearAllowed(instant: Date): boolean {
+  const year = bogotaCalendarDay(instant).getUTCFullYear();
+
+  return year >= MIN_DASHBOARD_YEAR && year <= MAX_DASHBOARD_YEAR;
+}

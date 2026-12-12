@@ -93,4 +93,80 @@ describe('Dashboard query DTOs', () => {
       ).toBe(false);
     }
   });
+
+  describe('range limits (D1)', () => {
+    const issueMessages = (result: {
+      success: boolean;
+      error?: { issues: Array<{ message: string }> };
+    }) => result.error?.issues.map((issue) => issue.message) ?? [];
+
+    it('rejects a day series longer than 366 days with a Spanish message', () => {
+      const result = DashboardSeriesSchema.safeParse({
+        startDate: '2024-01-01',
+        endDate: '2025-01-01',
+        granularity: 'day',
+      });
+
+      expect(result.success).toBe(false);
+      expect(issueMessages(result)).toContain(
+        'El rango diario no puede superar 366 días',
+      );
+    });
+
+    it('accepts a 366-day day series and a 5-year month series', () => {
+      expect(
+        DashboardSeriesSchema.safeParse({
+          startDate: '2024-01-01',
+          endDate: '2024-12-31',
+        }).success,
+      ).toBe(true);
+      expect(
+        DashboardSeriesSchema.safeParse({
+          startDate: '2024-01-01',
+          endDate: '2028-12-31',
+          granularity: 'month',
+        }).success,
+      ).toBe(true);
+    });
+
+    it('rejects week/month series and plain ranges longer than 5 years', () => {
+      for (const granularity of ['week', 'month']) {
+        expect(
+          DashboardSeriesSchema.safeParse({
+            startDate: '2024-01-01',
+            endDate: '2029-01-01',
+            granularity,
+          }).success,
+        ).toBe(false);
+      }
+      for (const schema of [
+        DashboardRangeSchema,
+        DashboardTopProductsSchema,
+        DashboardMembershipsSchema,
+      ]) {
+        const result = schema.safeParse({
+          startDate: '2024-01-01',
+          endDate: '2029-01-01',
+        });
+        expect(result.success).toBe(false);
+        expect(issueMessages(result)).toContain(
+          'El rango no puede superar 5 años',
+        );
+      }
+    });
+
+    it('rejects a single date outside the years 2000..2100', () => {
+      for (const query of [
+        { startDate: '1999-12-31' },
+        { endDate: '2101-01-01' },
+        { startDate: '0100-01-01', endDate: '9999-12-31' },
+      ]) {
+        const result = DashboardSeriesSchema.safeParse(query);
+        expect(result.success).toBe(false);
+        expect(issueMessages(result)).toContain(
+          'Las fechas deben estar entre los años 2000 y 2100',
+        );
+      }
+    });
+  });
 });

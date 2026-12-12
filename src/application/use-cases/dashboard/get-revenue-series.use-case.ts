@@ -18,7 +18,7 @@ export class GetRevenueSeriesUseCase {
   async execute(
     input: DashboardSeriesInput,
   ): Promise<Result<RevenueSeriesOutput, ApplicationError>> {
-    const rangeResult = resolveRange(input);
+    const rangeResult = resolveRange(input, input.granularity);
     if (rangeResult.isFailure()) {
       return Result.fail(rangeResult.getError());
     }

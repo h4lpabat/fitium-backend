@@ -1,10 +1,14 @@
 import {
   bogotaLocalDateKey,
   bucketKeys,
+  dashboardRangeDays,
+  dashboardRangeLimitViolation,
   isDashboardRangeOrdered,
   previousDashboardRange,
   resolveDashboardRange,
 } from './dashboard-period';
+
+const DAY = 24 * 60 * 60 * 1000;
 
 describe('dashboard-period', () => {
   it('bogotaLocalDateKey usa el día de calendario de Bogotá', () => {
@@ -118,5 +122,60 @@ describe('dashboard-period', () => {
 
       expect(keys).toEqual(['2026-11-01', '2026-12-01', '2027-01-01']);
     });
+  });
+});
+
+describe('dashboard range limits', () => {
+  const range = (start: string, end: string) => ({
+    start: new Date(`${start}T05:00:00.000Z`),
+    // Last millisecond of `end` in Bogota.
+    end: new Date(new Date(`${end}T05:00:00.000Z`).getTime() + DAY - 1),
+  });
+
+  it('counts inclusive Bogota calendar days', () => {
+    expect(dashboardRangeDays(range('2026-11-01', '2026-11-01'))).toBe(1);
+    expect(dashboardRangeDays(range('2026-01-01', '2026-12-31'))).toBe(365);
+    expect(dashboardRangeDays(range('2024-01-01', '2028-12-31'))).toBe(1827);
+  });
+
+  it('day granularity allows up to 366 days', () => {
+    expect(
+      dashboardRangeLimitViolation(range('2024-01-01', '2024-12-31'), 'day'),
+    ).toBeNull();
+    expect(
+      dashboardRangeLimitViolation(range('2024-01-01', '2025-01-01'), 'day'),
+    ).toBe('RANGE_TOO_LONG');
+  });
+
+  it('week, month and non-series endpoints allow up to 5 years (1827 days)', () => {
+    for (const granularity of ['week', 'month', undefined] as const) {
+      expect(
+        dashboardRangeLimitViolation(
+          range('2024-01-01', '2028-12-31'),
+          granularity,
+        ),
+      ).toBeNull();
+      expect(
+        dashboardRangeLimitViolation(
+          range('2024-01-01', '2029-01-01'),
+          granularity,
+        ),
+      ).toBe('RANGE_TOO_LONG');
+    }
+  });
+
+  it('rejects years outside 2000..2100 before measuring the span', () => {
+    expect(
+      dashboardRangeLimitViolation(range('1999-12-31', '2000-01-01'), 'day'),
+    ).toBe('YEAR_OUT_OF_BOUNDS');
+    expect(
+      dashboardRangeLimitViolation(range('2100-12-31', '2101-01-01'), 'day'),
+    ).toBe('YEAR_OUT_OF_BOUNDS');
+    expect(
+      dashboardRangeLimitViolation(range('0100-01-01', '9999-12-31'), 'day'),
+    ).toBe('YEAR_OUT_OF_BOUNDS');
+    expect(
+      dashboardRangeLimitViolation(range('2000-01-01', '2000-01-01'), 'day'),
+    ).toBeNull();
   });
 });

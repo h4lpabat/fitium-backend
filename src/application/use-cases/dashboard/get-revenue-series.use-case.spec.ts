@@ -1,3 +1,4 @@
+import { DashboardErrorCode } from 'src/application/errors/dashboard-error-codes';
 import { RepositoryError } from 'src/domain/errors/repository.error';
 import {
   DashboardRepository,
@@ -76,5 +77,36 @@ describe('GetRevenueSeriesUseCase', () => {
 
     expect(result.isFailure()).toBe(true);
     expect(result.getError().kind).toBe('INFRASTRUCTURE');
+  });
+
+  it('rejects a day series longer than 366 days without querying the repository', async () => {
+    const { useCase, repository } = setup(
+      Result.ok<DashboardRevenueBucket[], RepositoryError>([]),
+    );
+
+    const result = await useCase.execute({
+      startDate: new Date('2024-01-01T05:00:00.000Z'),
+      endDate: new Date('2025-01-02T04:59:59.999Z'),
+      granularity: 'day',
+    });
+
+    expect(result.isFailure()).toBe(true);
+    expect(result.getError().code).toBe(DashboardErrorCode.RANGE_TOO_LONG);
+    expect(repository.getRevenueSeries).not.toHaveBeenCalled();
+  });
+
+  it('accepts the same range grouped by month', async () => {
+    const { useCase } = setup(
+      Result.ok<DashboardRevenueBucket[], RepositoryError>([]),
+    );
+
+    const result = await useCase.execute({
+      startDate: new Date('2024-01-01T05:00:00.000Z'),
+      endDate: new Date('2025-01-02T04:59:59.999Z'),
+      granularity: 'month',
+    });
+
+    expect(result.isSuccess()).toBe(true);
+    expect(result.getValue().points).toHaveLength(13);
   });
 });
