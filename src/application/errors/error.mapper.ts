@@ -23,6 +23,7 @@ const DOMAIN_KIND: Record<DomainErrorCode, ApplicationErrorKind> = {
   ALREADY_INACTIVE: 'CONFLICT',
   INVALID_STATE: 'CONFLICT',
   INVALID_AMOUNT: 'VALIDATION',
+  PAYMENT_METHOD_NOT_ACCEPTED: 'VALIDATION',
 };
 
 export function fromRepositoryError(error: RepositoryError): ApplicationError {

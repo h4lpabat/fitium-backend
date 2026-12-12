@@ -523,3 +523,37 @@ describe('RegisterInstallmentPaymentUseCase: logs', () => {
     expect(missing.logger.entries).toEqual([]);
   });
 });
+
+describe('RegisterInstallmentPaymentUseCase: payment method rule (domain)', () => {
+  it('a CARD installment -> VALIDATION PAYMENT_METHOD_NOT_ACCEPTED, sale untouched and no payment written', async () => {
+    const { useCase, holder, repos } = setup();
+    const before = cloneDb(holder.db);
+
+    const result = await useCase.execute(USER_ID, {
+      ...input(10_000),
+      method: PaymentMethodEnum.CARD,
+    });
+
+    expect(result.isFailure()).toBe(true);
+    expect(result.getError().kind).toBe('VALIDATION');
+    expect(result.getError().code).toBe('PAYMENT_METHOD_NOT_ACCEPTED');
+    expect(result.getError().message).toBe(
+      'Solo se aceptan pagos en efectivo o transferencia',
+    );
+    expect(holder.db.sales).toEqual(before.sales);
+    expect(holder.db.payments).toHaveLength(0);
+    expect(repos.saleRepository.update).not.toHaveBeenCalled();
+    expect(repos.paymentRepository.create).not.toHaveBeenCalled();
+  });
+
+  it('a TRANSFER installment is accepted', async () => {
+    const { useCase } = setup();
+
+    const result = await useCase.execute(USER_ID, {
+      ...input(10_000),
+      method: PaymentMethodEnum.TRANSFER,
+    });
+
+    expect(result.isSuccess()).toBe(true);
+  });
+});

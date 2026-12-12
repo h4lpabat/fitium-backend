@@ -99,3 +99,49 @@ describe('Payment entity', () => {
     expect(payment.createdAt?.toISOString()).toBe(createdAt.toISOString());
   });
 });
+
+describe('Payment entity: accepted methods for new payments', () => {
+  it.each([PaymentMethodEnum.CASH, PaymentMethodEnum.TRANSFER])(
+    'create accepts %s',
+    (method) => {
+      const result = Payment.create(props({ method }));
+
+      expect(result.isSuccess()).toBe(true);
+      expect(result.getValue().method).toBe(method);
+    },
+  );
+
+  it('create rejects CARD with PAYMENT_METHOD_NOT_ACCEPTED and a Spanish message', () => {
+    const result = Payment.create(props({ method: PaymentMethodEnum.CARD }));
+
+    expect(result.isFailure()).toBe(true);
+    const error = result.getError();
+    expect(error.code).toBe('PAYMENT_METHOD_NOT_ACCEPTED');
+    expect(error.message).toBe(
+      'Solo se aceptan pagos en efectivo o transferencia',
+    );
+    expect(error.details).toEqual({
+      field: 'method',
+      received: PaymentMethodEnum.CARD,
+      accepted: [PaymentMethodEnum.CASH, PaymentMethodEnum.TRANSFER],
+    });
+  });
+
+  it('fromPersistence still rehydrates a historical CARD payment', () => {
+    const createdAt = new Date('2025-06-01T10:00:00.000Z');
+
+    const payment = Payment.fromPersistence({
+      id: '88888888-8888-4888-8888-888888888888',
+      saleId: SALE_ID,
+      cashRegisterId: CASH_ID,
+      userId: USER_ID,
+      amount: 5_000,
+      method: PaymentMethodEnum.CARD,
+      createdAt,
+      updatedAt: createdAt,
+    });
+
+    expect(payment.method).toBe(PaymentMethodEnum.CARD);
+    expect(payment.amount).toBe(5_000);
+  });
+});

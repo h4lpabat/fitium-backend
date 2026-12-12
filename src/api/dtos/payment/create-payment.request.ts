@@ -1,5 +1,6 @@
 import { PaymentMethodEnum } from 'src/domain/entities/sale.entity';
 import { z } from 'zod';
+import { PAYMENT_METHOD_NOT_ACCEPTED_MESSAGE } from 'src/domain/errors/payment.errors';
 import { MAX_COP_AMOUNT } from '../shared/validation.constants';
 
 /**
@@ -19,8 +20,8 @@ export const CreatePaymentSchema = z.object({
       MAX_COP_AMOUNT,
       `El monto del abono no puede superar ${MAX_COP_AMOUNT}`,
     ),
-  method: z.enum(PaymentMethodEnum, {
-    message: 'El medio de pago debe ser CASH, CARD o TRANSFER',
+  method: z.enum([PaymentMethodEnum.CASH, PaymentMethodEnum.TRANSFER], {
+    message: PAYMENT_METHOD_NOT_ACCEPTED_MESSAGE,
   }),
 });
 

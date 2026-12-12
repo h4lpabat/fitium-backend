@@ -4,7 +4,8 @@ export type DomainErrorCode =
   | 'ALREADY_ACTIVE'
   | 'ALREADY_INACTIVE'
   | 'INVALID_STATE'
-  | 'INVALID_AMOUNT';
+  | 'INVALID_AMOUNT'
+  | 'PAYMENT_METHOD_NOT_ACCEPTED';
 
 export interface DomainErrorOptions {
   cause?: unknown;

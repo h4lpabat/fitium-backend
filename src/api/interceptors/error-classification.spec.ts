@@ -50,6 +50,7 @@ describe('Clasificación de errores (I-10)', () => {
     const table: [DomainErrorCode, ApplicationErrorKind, number][] = [
       ['VALIDATION', 'VALIDATION', 400],
       ['INVALID_AMOUNT', 'VALIDATION', 400],
+      ['PAYMENT_METHOD_NOT_ACCEPTED', 'VALIDATION', 400],
       ['NOT_FOUND', 'NOT_FOUND', 404],
       ['ALREADY_ACTIVE', 'CONFLICT', 409],
       ['ALREADY_INACTIVE', 'CONFLICT', 409],
