@@ -376,3 +376,54 @@ describe('Installment payment with Idempotency-Key', () => {
     );
   });
 });
+
+/**
+ * P2: a key originally stored with a (historical) CARD payment. Over HTTP the
+ * schema rejects CARD with 400 before the lookup (see
+ * idempotency-key.http.spec.ts). Below HTTP, the replay lookup runs before
+ * the CASH|TRANSFER rule, so the stored payment is returned without writes.
+ */
+describe('Installment payment replay of a key stored with a historical CARD payment', () => {
+  it('returns the stored CARD payment with no writes (replay runs before the method rule)', async () => {
+    const { useCase, holder, repos } = setup();
+    holder.db.payments.push({
+      payment: Payment.fromPersistence({
+        id: PAYMENT_ID,
+        saleId: SALE_ID,
+        cashRegisterId: CASH_ID,
+        userId: USER_ID,
+        amount: 20_000,
+        method: PaymentMethodEnum.CARD,
+        createdAt: new Date('2026-12-10T15:00:00Z'),
+        updatedAt: new Date('2026-12-10T15:00:00Z'),
+      }),
+      idempotencyKey: KEY,
+    });
+    const before = writeCalls(repos);
+
+    const replay = await useCase.execute(
+      USER_ID,
+      input({ method: PaymentMethodEnum.CARD }),
+    );
+
+    expect(replay.isSuccess()).toBe(true);
+    expect(replay.getValue().payment).toMatchObject({
+      id: PAYMENT_ID,
+      method: PaymentMethodEnum.CARD,
+    });
+    expect(writeCalls(repos)).toEqual(before);
+  });
+
+  it('a new CARD request under a fresh key is rejected by the domain rule', async () => {
+    const { useCase, repos } = setup();
+
+    const result = await useCase.execute(
+      USER_ID,
+      input({ method: PaymentMethodEnum.CARD }),
+    );
+
+    expect(result.isFailure()).toBe(true);
+    expect(result.getError().code).toBe('PAYMENT_METHOD_NOT_ACCEPTED');
+    expect(repos.paymentRepository.create).not.toHaveBeenCalled();
+  });
+});

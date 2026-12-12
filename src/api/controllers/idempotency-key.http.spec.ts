@@ -149,6 +149,35 @@ describe('Idempotency-Key header (HTTP)', () => {
     );
   });
 
+  // P2: replaying a key originally used with CARD. The body schema only
+  // accepts CASH|TRANSFER, so the request is rejected with 400 before the use
+  // case (and its idempotency lookup) runs: the stored sale/payment is not
+  // returned. Accepted because keys are short-lived client retries.
+  it.each([
+    { path: '/sales/cash', body: { ...cashBody, paymentMethod: 'CARD' } },
+    {
+      path: '/sales/installments',
+      body: {
+        ...installmentsBody,
+        initialPayment: { amount: 10_000, method: 'CARD' },
+      },
+    },
+    { path: '/payments', body: { ...paymentBody, method: 'CARD' } },
+  ])(
+    'POST $path with a valid key and CARD: 400 before the idempotency lookup',
+    async ({ path, body }) => {
+      const response = await request(app.getHttpServer())
+        .post(path)
+        .set('Idempotency-Key', KEY)
+        .send(body);
+
+      expect(response.status).toBe(400);
+      expect(cash).not.toHaveBeenCalled();
+      expect(installments).not.toHaveBeenCalled();
+      expect(payment).not.toHaveBeenCalled();
+    },
+  );
+
   it('CORS preflight allows the Idempotency-Key header', async () => {
     const response = await request(app.getHttpServer())
       .options('/sales/cash')
