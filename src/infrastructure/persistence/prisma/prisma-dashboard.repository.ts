@@ -22,7 +22,7 @@ import {
   SaleStatus,
 } from 'src/generated/prisma/client';
 import { PrismaService } from 'src/prisma/prisma.service';
-import { bogotaToday } from 'src/shared/bogota-date';
+import { bogotaToday, toDateOnlyString } from 'src/shared/bogota-date';
 import {
   DashboardGranularity,
   DashboardRange,
@@ -139,16 +139,10 @@ export class PrismaDashboardRepository implements DashboardRepository {
       return Result.fail(optionsError);
     }
 
-    const today = bogotaToday();
-    const expiringLimit = new Date(
-      today.getTime() + options.expiringSoonDays * DAY_MS,
-    );
-
     try {
       const [
         receivable,
-        activeMemberships,
-        expiringSoonMemberships,
+        membershipKpis,
         totalProducts,
         activeProducts,
         outOfStockProducts,
@@ -159,15 +153,7 @@ export class PrismaDashboardRepository implements DashboardRepository {
           _sum: { pendingBalance: true },
           where: { status: SaleStatus.PENDING },
         }),
-        this._prismaService.membership.count({
-          where: { status: MembershipStatus.ACTIVE },
-        }),
-        this._prismaService.membership.count({
-          where: {
-            status: MembershipStatus.ACTIVE,
-            endDate: { gte: today, lte: expiringLimit },
-          },
-        }),
+        this.getMembershipKpis(options.expiringSoonDays),
         this._prismaService.product.count(),
         this._prismaService.product.count({ where: { isActive: true } }),
         this._prismaService.product.count({
@@ -184,8 +170,8 @@ export class PrismaDashboardRepository implements DashboardRepository {
 
       return Result.ok({
         accountsReceivable: toNumber(receivable._sum.pendingBalance),
-        activeMemberships: toNumber(activeMemberships),
-        expiringSoonMemberships: toNumber(expiringSoonMemberships),
+        activeMemberships: membershipKpis.activeCount,
+        expiringSoonMemberships: membershipKpis.expiringSoonCount,
         totalProducts: toNumber(totalProducts),
         activeProducts: toNumber(activeProducts),
         outOfStockProducts: toNumber(outOfStockProducts),
@@ -539,23 +525,13 @@ export class PrismaDashboardRepository implements DashboardRepository {
       return Result.fail(daysError);
     }
 
-    const today = bogotaToday();
-    const expiringLimit = new Date(today.getTime() + expiringDays * DAY_MS);
     const start = range.start.toISOString();
     const end = range.end.toISOString();
 
     try {
-      const [activeCount, expiringSoonCount, newCount, cancelledCount, plans] =
+      const [membershipKpis, newCount, cancelledCount, plans] =
         await Promise.all([
-          this._prismaService.membership.count({
-            where: { status: MembershipStatus.ACTIVE },
-          }),
-          this._prismaService.membership.count({
-            where: {
-              status: MembershipStatus.ACTIVE,
-              endDate: { gte: today, lte: expiringLimit },
-            },
-          }),
+          this.getMembershipKpis(expiringDays),
           this._prismaService.membership.count({
             where: {
               createdAt: { gte: range.start, lte: range.end },
@@ -600,8 +576,8 @@ export class PrismaDashboardRepository implements DashboardRepository {
       }));
 
       return Result.ok({
-        activeCount: toNumber(activeCount),
-        expiringSoonCount: toNumber(expiringSoonCount),
+        activeCount: membershipKpis.activeCount,
+        expiringSoonCount: membershipKpis.expiringSoonCount,
         newCount: toNumber(newCount),
         cancelledCount: toNumber(cancelledCount),
         revenueByPlan,
@@ -609,6 +585,67 @@ export class PrismaDashboardRepository implements DashboardRepository {
     } catch (error) {
       return this.failure(error, 'Error calculando el resumen de membresías');
     }
+  }
+
+  /**
+   * Membership KPIs as of today (Bogota calendar day), counted in CUSTOMERS:
+   *
+   * - A membership is "valid" when neither it nor its sale is CANCELLED. Same
+   *   rule as `GET /memberships?activeOn` (cancelling a sale only cancels
+   *   memberships still running, so the sale status is checked too).
+   * - Active: `start_date <= today < end_date` (`end_date` is exclusive, the
+   *   first day without access). Status ACTIVE is NOT used: between midnight
+   *   and the expiration cron (or if it fails) expired rows are still ACTIVE.
+   * - Expiring soon: active and `end_date <= today + days`, unless another
+   *   valid membership covers the day it ends (`start_date <= end_date <
+   *   later.end_date`), i.e. the customer already renewed.
+   */
+  private async getMembershipKpis(
+    expiringDays: number,
+  ): Promise<{ activeCount: number; expiringSoonCount: number }> {
+    const today = bogotaToday();
+    const todayKey = toDateOnlyString(today);
+    const expiringLimitKey = toDateOnlyString(
+      new Date(today.getTime() + expiringDays * DAY_MS),
+    );
+
+    const rows = await this._prismaService.$queryRaw<
+      Array<{ active_count: bigint; expiring_soon_count: bigint }>
+    >`
+      WITH valid AS (
+        SELECT m."customer_id", m."start_date", m."end_date"
+        FROM "memberships" m
+        JOIN "sales" s ON s."id" = m."sale_id"
+        WHERE m."status" <> 'CANCELLED'
+          AND s."status" <> 'CANCELLED'
+      ),
+      active AS (
+        SELECT m."customer_id", m."end_date"
+        FROM valid m
+        WHERE m."start_date" <= ${todayKey}::date
+          AND m."end_date" > ${todayKey}::date
+      )
+      SELECT
+        (SELECT COUNT(DISTINCT active."customer_id") FROM active)::bigint
+          AS active_count,
+        (
+          SELECT COUNT(DISTINCT active."customer_id")
+          FROM active
+          WHERE active."end_date" <= ${expiringLimitKey}::date
+            AND NOT EXISTS (
+              SELECT 1
+              FROM valid later
+              WHERE later."customer_id" = active."customer_id"
+                AND later."start_date" <= active."end_date"
+                AND later."end_date" > active."end_date"
+            )
+        )::bigint AS expiring_soon_count
+    `;
+
+    return {
+      activeCount: toNumber(rows[0]?.active_count),
+      expiringSoonCount: toNumber(rows[0]?.expiring_soon_count),
+    };
   }
 
   /** Σ stock × price de los productos activos, en bigint para no desbordar. */

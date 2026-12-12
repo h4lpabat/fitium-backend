@@ -32,7 +32,17 @@ export interface DashboardPeriodTotals {
 export interface DashboardBusinessSnapshot {
   /** Σ pendingBalance de todas las ventas PENDING (cuentas por cobrar). */
   accountsReceivable: number;
+  /**
+   * Distinct customers with a valid membership today: start <= today < end,
+   * neither the membership nor its sale CANCELLED (same rule as
+   * `GET /memberships?activeOn`).
+   */
   activeMemberships: number;
+  /**
+   * Distinct active customers whose membership ends within the window
+   * (today < end <= today + N) and who have no other valid membership
+   * covering the day it ends (renewed customers are excluded).
+   */
   expiringSoonMemberships: number;
   totalProducts: number;
   activeProducts: number;
@@ -119,7 +129,9 @@ export interface DashboardPlanRevenue {
 }
 
 export interface DashboardMembershipOverview {
+  /** Same definition as `DashboardBusinessSnapshot.activeMemberships`. */
   activeCount: number;
+  /** Same definition as `DashboardBusinessSnapshot.expiringSoonMemberships`. */
   expiringSoonCount: number;
   newCount: number;
   /** Membresías canceladas dentro del periodo (proxy: `updatedAt`). */
