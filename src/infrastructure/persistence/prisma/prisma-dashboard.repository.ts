@@ -97,7 +97,11 @@ export class PrismaDashboardRepository implements DashboardRepository {
 
           return { current, previous, snapshot };
         },
-        { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead },
+        {
+          isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead,
+          maxWait: 5000,
+          timeout: 10000,
+        },
       );
 
       return Result.ok(data);

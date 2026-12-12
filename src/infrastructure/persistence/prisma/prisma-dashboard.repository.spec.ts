@@ -669,6 +669,8 @@ describe('PrismaDashboardRepository', () => {
       expect(prisma.$transaction).toHaveBeenCalledTimes(1);
       expect(prisma.$transaction).toHaveBeenCalledWith(expect.any(Function), {
         isolationLevel: 'RepeatableRead',
+        maxWait: 5000,
+        timeout: 10000,
       });
       const [readOnly] = prisma.$executeRaw.mock.calls as unknown as Array<
         [TemplateStringsArray]
