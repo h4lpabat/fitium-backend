@@ -7,7 +7,12 @@ export enum PaymentTypeEnum {
   INSTALLMENTS = 'INSTALLMENTS',
 }
 
-/** Medio con el que se recibe un pago (refleja el enum `payment_method`). */
+/**
+ * Medio con el que se recibe un pago (refleja el enum `payment_method`).
+ *
+ * `CARD` se conserva para leer pagos históricos; los contratos HTTP solo
+ * aceptan `CASH` y `TRANSFER` para pagos nuevos.
+ */
 export enum PaymentMethodEnum {
   CASH = 'CASH',
   CARD = 'CARD',

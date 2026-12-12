@@ -1,3 +1,4 @@
+import { PaymentMethodEnum } from 'src/domain/entities/sale.entity';
 import { z } from 'zod';
 import { MAX_COP_AMOUNT } from '../shared/validation.constants';
 
@@ -18,9 +19,12 @@ const MAX_ITEMS = 100;
 const MAX_ITEM_QUANTITY = 10_000;
 const MAX_PLAN_LINES = 1;
 
-const PaymentMethodSchema = z.enum(['CASH', 'CARD', 'TRANSFER'], {
-  message: 'El medio de pago debe ser CASH, CARD o TRANSFER',
-});
+const PaymentMethodSchema = z.enum(
+  [PaymentMethodEnum.CASH, PaymentMethodEnum.TRANSFER],
+  {
+    message: 'El medio de pago debe ser CASH o TRANSFER',
+  },
+);
 
 const ProductQuantitySchema = z
   .number({ message: 'La cantidad debe ser un número' })

@@ -19,8 +19,8 @@ export const CreatePaymentSchema = z.object({
       MAX_COP_AMOUNT,
       `El monto del abono no puede superar ${MAX_COP_AMOUNT}`,
     ),
-  method: z.enum(PaymentMethodEnum, {
-    message: 'El medio de pago debe ser CASH, CARD o TRANSFER',
+  method: z.enum([PaymentMethodEnum.CASH, PaymentMethodEnum.TRANSFER], {
+    message: 'El medio de pago debe ser CASH o TRANSFER',
   }),
 });
 

@@ -79,4 +79,12 @@ describe('Esquemas de venta con planes (zod)', () => {
       }).success,
     ).toBe(true);
   });
+
+  it('solo acepta efectivo o transferencia como medio de pago', () => {
+    const items = [{ productId: P1, quantity: 1 }];
+
+    expect(cash({ items, paymentMethod: 'CASH' }).success).toBe(true);
+    expect(cash({ items, paymentMethod: 'TRANSFER' }).success).toBe(true);
+    expect(cash({ items, paymentMethod: 'CARD' }).success).toBe(false);
+  });
 });
