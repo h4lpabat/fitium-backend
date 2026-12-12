@@ -16,6 +16,7 @@ import { SaleModule } from './api/modules/sale.module';
 import { PaymentModule } from './api/modules/payment.module';
 import { SaleItemModule } from './api/modules/sale-item.module';
 import { MembershipModule } from './api/modules/membership.module';
+import { DashboardModule } from './api/modules/dashboard.module';
 import { AllExceptionsFilter } from './api/interceptors/http-exception.filter';
 import { LoggingModule } from './infrastructure/logging/logging.module';
 
@@ -41,6 +42,7 @@ import { LoggingModule } from './infrastructure/logging/logging.module';
     PaymentModule,
     SaleItemModule,
     MembershipModule,
+    DashboardModule,
   ],
   providers: [
     {

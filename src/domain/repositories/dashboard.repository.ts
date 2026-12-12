@@ -1,0 +1,171 @@
+import {
+  DashboardGranularity,
+  DashboardRange,
+} from 'src/shared/dashboard-period';
+import { Result } from 'src/shared/result';
+import { RepositoryError } from '../errors/repository.error';
+
+/**
+ * Repositorio de LECTURA del dashboard.
+ *
+ * No devuelve entidades: devuelve agregados ya calculados en la base de datos
+ * (GROUP BY / SUM / COUNT). Traer las filas para sumarlas en memoria sería
+ * inviable con el volumen de ventas y pagos.
+ */
+export interface DashboardPeriodTotals {
+  /** Σ pagos de ventas no anuladas (dinero realmente cobrado). */
+  paymentsReceived: number;
+  /** Σ total de ventas no anuladas (dinero facturado). */
+  salesTotal: number;
+  /** Ventas no anuladas (PAID + PENDING) creadas en el periodo. */
+  salesCount: number;
+  paidSalesCount: number;
+  pendingSalesCount: number;
+  cancelledSalesCount: number;
+  /** Σ saldo pendiente de las ventas PENDING creadas en el periodo. */
+  pendingBalance: number;
+  /** Clientes creados en el periodo. */
+  newCustomers: number;
+}
+
+/** Situación actual del negocio, independiente del periodo consultado. */
+export interface DashboardBusinessSnapshot {
+  /** Σ pendingBalance de todas las ventas PENDING (cuentas por cobrar). */
+  accountsReceivable: number;
+  activeMemberships: number;
+  expiringSoonMemberships: number;
+  totalProducts: number;
+  activeProducts: number;
+  outOfStockProducts: number;
+  lowStockProducts: number;
+  /** Σ stock × price de los productos activos (valor a precio de venta). */
+  inventoryValue: number;
+}
+
+export interface DashboardSnapshotOptions {
+  /** Stock > 0 y <= threshold se considera "bajo". */
+  lowStockThreshold: number;
+  /** Ventana en días para membresías próximas a vencer. */
+  expiringSoonDays: number;
+}
+
+export interface DashboardRevenueBucket {
+  /** Inicio del bucket en `YYYY-MM-DD` (día de Bogotá). */
+  bucket: string;
+  /** Dinero cobrado (pagos de ventas no anuladas). */
+  payments: number;
+  /** Dinero facturado (ventas no anuladas). */
+  salesTotal: number;
+  salesCount: number;
+}
+
+export type DashboardPaymentMethod = 'CASH' | 'CARD' | 'TRANSFER';
+
+export interface DashboardPaymentMethodTotal {
+  method: DashboardPaymentMethod;
+  amount: number;
+  count: number;
+}
+
+export interface DashboardPaymentMethodBreakdown {
+  total: number;
+  count: number;
+  /** Siempre CASH, CARD y TRANSFER (con ceros si no hubo pagos). */
+  byMethod: DashboardPaymentMethodTotal[];
+}
+
+export interface DashboardTopProduct {
+  productId: string;
+  name: string;
+  quantity: number;
+  revenue: number;
+}
+
+export interface DashboardCategorySale {
+  categoryId: string;
+  name: string;
+  quantity: number;
+  revenue: number;
+}
+
+export interface DashboardCustomerBucket {
+  /** Inicio del bucket en `YYYY-MM-DD` (día de Bogotá). */
+  bucket: string;
+  count: number;
+}
+
+export interface DashboardLowStockProduct {
+  id: string;
+  name: string;
+  stock: number;
+  price: number;
+  categoryName: string;
+}
+
+export interface DashboardStockOverview {
+  totalProducts: number;
+  activeProducts: number;
+  outOfStockProducts: number;
+  lowStockProducts: number;
+  inventoryValue: number;
+  lowStock: DashboardLowStockProduct[];
+}
+
+export interface DashboardPlanRevenue {
+  planId: string;
+  name: string;
+  count: number;
+  revenue: number;
+}
+
+export interface DashboardMembershipOverview {
+  activeCount: number;
+  expiringSoonCount: number;
+  newCount: number;
+  /** Membresías canceladas dentro del periodo (proxy: `updatedAt`). */
+  cancelledCount: number;
+  revenueByPlan: DashboardPlanRevenue[];
+}
+
+export interface DashboardRepository {
+  getPeriodTotals(
+    range: DashboardRange,
+  ): Promise<Result<DashboardPeriodTotals, RepositoryError>>;
+
+  getBusinessSnapshot(
+    options: DashboardSnapshotOptions,
+  ): Promise<Result<DashboardBusinessSnapshot, RepositoryError>>;
+
+  getRevenueSeries(
+    range: DashboardRange,
+    granularity: DashboardGranularity,
+  ): Promise<Result<DashboardRevenueBucket[], RepositoryError>>;
+
+  getPaymentsByMethod(
+    range: DashboardRange,
+  ): Promise<Result<DashboardPaymentMethodBreakdown, RepositoryError>>;
+
+  getTopProducts(
+    range: DashboardRange,
+    limit: number,
+  ): Promise<Result<DashboardTopProduct[], RepositoryError>>;
+
+  getSalesByCategory(
+    range: DashboardRange,
+  ): Promise<Result<DashboardCategorySale[], RepositoryError>>;
+
+  getNewCustomersSeries(
+    range: DashboardRange,
+    granularity: DashboardGranularity,
+  ): Promise<Result<DashboardCustomerBucket[], RepositoryError>>;
+
+  getStockOverview(
+    threshold: number,
+    limit: number,
+  ): Promise<Result<DashboardStockOverview, RepositoryError>>;
+
+  getMembershipOverview(
+    range: DashboardRange,
+    expiringDays: number,
+  ): Promise<Result<DashboardMembershipOverview, RepositoryError>>;
+}
