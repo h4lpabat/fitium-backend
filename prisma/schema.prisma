@@ -248,7 +248,6 @@ model SaleDetail {
   plan    MembershipPlan? @relation(fields: [planId], references: [id])
 
   @@index([saleId], map: "sale_details_sale_id_idx")
-  @@index([productId], map: "sale_details_product_id_idx")
   @@map("sale_details")
 }
 

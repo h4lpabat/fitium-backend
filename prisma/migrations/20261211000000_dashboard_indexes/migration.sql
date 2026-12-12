@@ -1,29 +1,33 @@
--- Índices para las consultas agregadas del dashboard.
+-- Indexes for the dashboard aggregate queries.
 --
--- El dashboard filtra por fecha (pagos y clientes), por stock (productos) y
--- agrupa líneas de venta por producto. Sin estos índices cada KPI recorre la
--- tabla completa, y el costo crece con el historial de ventas.
+-- WARNING: runs NON-CONCURRENTLY. Prisma wraps each migration in a transaction
+-- and `CREATE INDEX CONCURRENTLY` is not allowed inside one, so every
+-- CREATE INDEX below takes a lock that BLOCKS WRITES on its table while the
+-- index is built. Apply it OFF-HOURS (outside the gym's opening hours).
 --
--- Los nombres coinciden con los `@@index(..., map: "...")` de schema.prisma
--- (convención de Prisma `<tabla>_<columnas>_idx`), así `prisma migrate diff`
--- no propone recrearlos.
+-- The dashboard filters by date (payments, customers, memberships) and by
+-- stock (products). Without these indexes each KPI scans the whole table and
+-- the cost grows with the sales history.
 --
--- `IF NOT EXISTS`: la migración se puede aplicar aunque algún índice ya
--- existiera. Sin `CONCURRENTLY` (no se permite dentro de la transacción de la
--- migración): cada CREATE INDEX bloquea las escrituras de su tabla mientras se
--- construye, así que conviene aplicarla fuera del horario de atención.
+-- Names match the `@@index(..., map: "...")` entries in schema.prisma
+-- (Prisma convention `<table>_<columns>_idx`), so `prisma migrate diff`
+-- does not propose recreating them.
+--
+-- `IF NOT EXISTS`: safe to apply even if some index already exists.
+--
+-- Not included on purpose: an index on sale_details(product_id). The product
+-- and category rankings filter by sales.created_at (sales_created_at_idx) and
+-- reach sale_details through sale_id (sale_details_sale_id_idx), so it would
+-- only cost write time.
 
--- Pagos por fecha (dinero cobrado, serie de ingresos, pagos por método).
+-- Payments by date (money received, revenue series, payments by method).
 CREATE INDEX IF NOT EXISTS "payments_created_at_idx" ON "payments"("created_at");
 
--- Clientes nuevos por fecha.
+-- New customers by date.
 CREATE INDEX IF NOT EXISTS "customers_created_at_idx" ON "customers"("created_at");
 
--- Agotados y stock bajo de productos activos.
+-- Out-of-stock and low-stock active products.
 CREATE INDEX IF NOT EXISTS "products_active_stock_idx" ON "products"("is_active", "stock");
 
--- Ranking de productos vendidos (agrupa por product_id).
-CREATE INDEX IF NOT EXISTS "sale_details_product_id_idx" ON "sale_details"("product_id");
-
--- Membresías nuevas por fecha.
+-- New memberships by date.
 CREATE INDEX IF NOT EXISTS "memberships_created_at_idx" ON "memberships"("created_at");
