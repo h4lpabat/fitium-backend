@@ -86,6 +86,10 @@ export interface DashboardPaymentMethodBreakdown {
 
 export interface DashboardTopProduct {
   productId: string;
+  /**
+   * CURRENT product name, not the `sale_details.description` snapshot taken
+   * at sale time: a renamed product shows its new name for old sales too.
+   */
   name: string;
   quantity: number;
   revenue: number;
@@ -93,6 +97,10 @@ export interface DashboardTopProduct {
 
 export interface DashboardCategorySale {
   categoryId: string;
+  /**
+   * CURRENT category name. Lines are grouped by the product's CURRENT
+   * category, so moving a product re-assigns its past sales too.
+   */
   name: string;
   quantity: number;
   revenue: number;
@@ -133,9 +141,19 @@ export interface DashboardMembershipOverview {
   activeCount: number;
   /** Same definition as `DashboardBusinessSnapshot.expiringSoonMemberships`. */
   expiringSoonCount: number;
+  /**
+   * Memberships CREATED in the period (by `createdAt`), including those
+   * cancelled later. Not on the same basis as `revenueByPlan`, which excludes
+   * cancelled sales: "10 new, 2 cancelled, revenue for 8" is expected.
+   */
   newCount: number;
-  /** Membresías canceladas dentro del periodo (proxy: `updatedAt`). */
+  /**
+   * Memberships whose status is CANCELLED and whose last update falls in the
+   * period. `updatedAt` is a proxy for the cancellation date (there is no
+   * `cancelledAt` on memberships); a later edit would move it.
+   */
   cancelledCount: number;
+  /** Plan lines of NON-cancelled sales created in the period. */
   revenueByPlan: DashboardPlanRevenue[];
 }
 
