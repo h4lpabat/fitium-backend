@@ -88,3 +88,29 @@ describe('Esquemas de venta con planes (zod)', () => {
     expect(cash({ items, paymentMethod: 'CARD' }).success).toBe(false);
   });
 });
+
+describe('Sale schemas: payment method message (zod)', () => {
+  const METHOD_MESSAGE = 'Solo se aceptan pagos en efectivo o transferencia';
+  const items = [{ productId: P1, quantity: 1 }];
+
+  it('cash sale with CARD: plain Spanish message without raw codes', () => {
+    const result = cash({ items, paymentMethod: 'CARD' });
+
+    expect(result.success).toBe(false);
+    const messages = result.error?.issues.map((issue) => issue.message);
+    expect(messages).toEqual([METHOD_MESSAGE]);
+  });
+
+  it('installments sale with a CARD initial payment: same message', () => {
+    const result = CreateInstallmentsSaleSchema.safeParse({
+      cashRegisterId: CASH_ID,
+      customerId: CUSTOMER_ID,
+      items,
+      initialPayment: { amount: 10_000, method: 'CARD' },
+    });
+
+    expect(result.success).toBe(false);
+    const messages = result.error?.issues.map((issue) => issue.message);
+    expect(messages).toEqual([METHOD_MESSAGE]);
+  });
+});

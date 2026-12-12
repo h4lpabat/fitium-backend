@@ -18,3 +18,15 @@ describe('CreatePaymentSchema (zod)', () => {
     expect(payment({ method: 'BITCOIN' }).success).toBe(false);
   });
 });
+
+describe('CreatePaymentSchema: payment method message (zod)', () => {
+  it('CARD: plain Spanish message without raw codes', () => {
+    const result = payment({ method: 'CARD' });
+
+    expect(result.success).toBe(false);
+    const messages = result.error?.issues.map((issue) => issue.message);
+    expect(messages).toEqual([
+      'Solo se aceptan pagos en efectivo o transferencia',
+    ]);
+  });
+});
