@@ -11,7 +11,7 @@ const payment = (body: Record<string, unknown>) =>
   });
 
 describe('CreatePaymentSchema (zod)', () => {
-  it('solo acepta efectivo o transferencia como medio de pago', () => {
+  it('accepts only CASH or TRANSFER as the payment method', () => {
     expect(payment({ method: 'CASH' }).success).toBe(true);
     expect(payment({ method: 'TRANSFER' }).success).toBe(true);
     expect(payment({ method: 'CARD' }).success).toBe(false);

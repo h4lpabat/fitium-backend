@@ -80,7 +80,7 @@ describe('Esquemas de venta con planes (zod)', () => {
     ).toBe(true);
   });
 
-  it('solo acepta efectivo o transferencia como medio de pago', () => {
+  it('accepts only CASH or TRANSFER as the payment method', () => {
     const items = [{ productId: P1, quantity: 1 }];
 
     expect(cash({ items, paymentMethod: 'CASH' }).success).toBe(true);
