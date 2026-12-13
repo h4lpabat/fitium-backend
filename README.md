@@ -45,6 +45,25 @@ $ pnpm run start:dev
 $ pnpm run start:prod
 ```
 
+## Datos de prueba (gimnasio ficticio de Colombia)
+
+Llena una base de datos **local** con un gimnasio inventado: 15 socios con
+membresía activa, exsocios con membresía vencida, una membresía anulada,
+planes y productos en pesos colombianos, ~3 meses de cajas diarias (la de hoy
+queda abierta), ventas, abonos e inventario. Pide los datos del
+administrador (la única persona que usa el sistema).
+
+```bash
+# Requisitos: DATABASE_URL en .env y las migraciones aplicadas
+$ pnpm seed            # solo funciona si la base está vacía
+$ pnpm seed --reset    # BORRA TODO antes (pide escribir BORRAR)
+```
+
+Sin terminal interactiva: define `SEED_ADMIN_NAME`, `SEED_ADMIN_EMAIL` y
+`SEED_ADMIN_PASSWORD` (y añade `--yes` junto a `--reset`). No se ejecuta con
+`NODE_ENV=production`. Todos los datos son ficticios; los correos de clientes
+usan `example.com`.
+
 ## Test
 
 ```bash
