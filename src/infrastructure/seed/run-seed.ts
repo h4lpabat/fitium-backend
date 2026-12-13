@@ -71,6 +71,7 @@ function askHidden(question: string): Promise<string> {
     stdin.setRawMode(true);
     stdin.resume();
     stdin.setEncoding('utf8');
+    let pendingEscape = '';
 
     const cleanUp = (): void => {
       stdin.removeListener('data', handleKeyPress);
@@ -80,8 +81,9 @@ function askHidden(question: string): Promise<string> {
 
     function handleKeyPress(chunk: string): void {
       const previousLength = Array.from(typed).length;
-      const keystrokes = applyPasswordKeystrokes(typed, chunk);
+      const keystrokes = applyPasswordKeystrokes(typed, chunk, pendingEscape);
       typed = keystrokes.value;
+      pendingEscape = keystrokes.pendingEscape;
 
       const currentLength = Array.from(typed).length;
       if (currentLength > previousLength) {
@@ -266,6 +268,7 @@ async function main(): Promise<void> {
   const targetResult = resolveSeedDatabaseTarget(
     connectionString,
     process.env[ALLOW_REMOTE_DATABASE_VARIABLE],
+    process.env.PGHOST,
   );
   if (targetResult.isFailure()) {
     throw new SeedAbortedError(targetResult.getError().message);

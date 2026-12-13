@@ -34,6 +34,8 @@ const DEFAULT_PORT = '5432';
 export function resolveSeedDatabaseTarget(
   databaseUrl: string | undefined,
   allowRemoteDatabase: string | undefined,
+  /** `PGHOST`: the driver falls back to it when the URL has no host. */
+  environmentHost?: string,
 ): Result<SeedDatabaseTarget, SeedDatabaseTargetError> {
   const trimmedUrl = (databaseUrl ?? '').trim();
   if (trimmedUrl.length === 0) {
@@ -59,10 +61,16 @@ export function resolveSeedDatabaseTarget(
     return invalidUrl('no indica el nombre de la base de datos');
   }
 
-  // libpq and node-postgres let ?host= override the host of the URL.
+  // libpq and node-postgres let ?host= override the host of the URL. When it
+  // is repeated, guard and driver could disagree on which one wins: refuse.
+  const hostParameters = parsedUrl.searchParams.getAll('host');
+  if (hostParameters.length > 1) {
+    return invalidUrl('repite el parámetro host');
+  }
   const host =
-    parsedUrl.searchParams.get('host') ||
+    hostParameters[0] ||
     stripIpv6Brackets(parsedUrl.hostname) ||
+    environmentHost?.trim() ||
     DEFAULT_HOST;
   const port = parsedUrl.port || DEFAULT_PORT;
   const isUnixSocket = host.startsWith('/');

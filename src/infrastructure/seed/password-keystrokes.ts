@@ -2,6 +2,11 @@ export interface PasswordKeystrokesResult {
   value: string;
   done: boolean;
   cancelled: boolean;
+  /**
+   * Start of an escape sequence cut by the end of the chunk; pass it back
+   * with the next chunk so the rest of the sequence is ignored too.
+   */
+  pendingEscape: string;
 }
 
 const ENTER_KEYS = new Set(['\r', '\n']);
@@ -24,25 +29,40 @@ const CSI_FINAL_BYTE = /[@-~]/;
 export function applyPasswordKeystrokes(
   current: string,
   chunk: string,
+  pendingEscape = '',
 ): PasswordKeystrokesResult {
   const codePoints = Array.from(current);
-  const keys = Array.from(chunk);
+  const keys = Array.from(pendingEscape + chunk);
+  const finish = (
+    done: boolean,
+    cancelled: boolean,
+    unfinishedEscape = '',
+  ): PasswordKeystrokesResult => ({
+    value: codePoints.join(''),
+    done,
+    cancelled,
+    pendingEscape: unfinishedEscape,
+  });
 
   for (let index = 0; index < keys.length; index += 1) {
     const key = keys[index];
 
     if (ENTER_KEYS.has(key)) {
-      return { value: codePoints.join(''), done: true, cancelled: false };
+      return finish(true, false);
     }
     if (key === CTRL_C) {
-      return { value: codePoints.join(''), done: false, cancelled: true };
+      return finish(false, true);
     }
     if (BACKSPACE_KEYS.has(key)) {
       codePoints.pop();
       continue;
     }
     if (key === ESCAPE) {
-      index = lastIndexOfEscapeSequence(keys, index);
+      const lastIndex = lastIndexOfEscapeSequence(keys, index);
+      if (lastIndex === null) {
+        return finish(false, false, keys.slice(index).join(''));
+      }
+      index = lastIndex;
       continue;
     }
     if (key.codePointAt(0) < FIRST_PRINTABLE_CODE_POINT) continue;
@@ -50,27 +70,30 @@ export function applyPasswordKeystrokes(
     codePoints.push(key);
   }
 
-  return { value: codePoints.join(''), done: false, cancelled: false };
+  return finish(false, false);
 }
 
-/** Returns the index of the last key that belongs to the ESC sequence. */
+/**
+ * Index of the last key of the ESC sequence, or `null` when the chunk ends
+ * before the sequence does.
+ */
 function lastIndexOfEscapeSequence(
   keys: string[],
   escapeIndex: number,
-): number {
+): number | null {
   const introducer = keys[escapeIndex + 1];
-  if (introducer === undefined) return escapeIndex;
+  if (introducer === undefined) return null;
 
   if (introducer === '[') {
     // CSI: ESC [ <parameters/intermediates> <final byte>
     for (let index = escapeIndex + 2; index < keys.length; index += 1) {
       if (CSI_FINAL_BYTE.test(keys[index])) return index;
     }
-    return keys.length - 1;
+    return null;
   }
   if (introducer === 'O') {
     // SS3: ESC O <one key> (F1-F4 and arrows on some terminals)
-    return Math.min(escapeIndex + 2, keys.length - 1);
+    return escapeIndex + 2 < keys.length ? escapeIndex + 2 : null;
   }
   // Alt+key: ESC followed by the key.
   return escapeIndex + 1;

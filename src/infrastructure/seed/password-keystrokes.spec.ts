@@ -6,6 +6,7 @@ describe('applyPasswordKeystrokes', () => {
       value: 'Gimnasio#2026',
       done: false,
       cancelled: false,
+      pendingEscape: '',
     });
   });
 
@@ -17,6 +18,7 @@ describe('applyPasswordKeystrokes', () => {
       value: 'abcd',
       done: true,
       cancelled: false,
+      pendingEscape: '',
     });
   });
 
@@ -69,5 +71,28 @@ describe('applyPasswordKeystrokes', () => {
 
   it('keeps accented letters typed by the user', () => {
     expect(applyPasswordKeystrokes('', 'Ñandú#2026').value).toBe('Ñandú#2026');
+  });
+
+  it('ignores an escape sequence split across two input chunks', () => {
+    const first = applyPasswordKeystrokes('ab', '\u001b');
+    const second = applyPasswordKeystrokes(
+      first.value,
+      '[Dc',
+      first.pendingEscape,
+    );
+
+    expect(second.value).toBe('abc');
+    expect(second.pendingEscape).toBe('');
+  });
+
+  it('ignores a CSI sequence whose final byte arrives in the next chunk', () => {
+    const first = applyPasswordKeystrokes('ab', '\u001b[1;');
+    const second = applyPasswordKeystrokes(
+      first.value,
+      '2Cc',
+      first.pendingEscape,
+    );
+
+    expect(second.value).toBe('abc');
   });
 });

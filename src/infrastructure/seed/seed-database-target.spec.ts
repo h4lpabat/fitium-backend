@@ -129,4 +129,37 @@ describe('resolveSeedDatabaseTarget', () => {
     expect(result.isFailure()).toBe(true);
     expect(result.getError().code).toBe('DATABASE_URL_INVALID');
   });
+
+  it('rejects a URL that repeats the host parameter (the driver uses the last one)', () => {
+    const result = resolveSeedDatabaseTarget(
+      'postgresql://u:s3cret@localhost/gym?host=localhost&host=prod.example.com',
+      undefined,
+    );
+
+    expect(result.isFailure()).toBe(true);
+    expect(result.getError().code).toBe('DATABASE_URL_INVALID');
+    expect(result.getError().message).not.toContain('s3cret');
+  });
+
+  it('uses PGHOST when the URL has no host, as the driver does', () => {
+    const result = resolveSeedDatabaseTarget(
+      'postgresql:///gym',
+      undefined,
+      'prod.example.com',
+    );
+
+    expect(result.isFailure()).toBe(true);
+    expect(result.getError().code).toBe('REMOTE_DATABASE_NOT_ALLOWED');
+  });
+
+  it('still treats a URL without host as local when PGHOST is not set', () => {
+    const result = resolveSeedDatabaseTarget(
+      'postgresql:///gym',
+      undefined,
+      undefined,
+    );
+
+    expect(result.isSuccess()).toBe(true);
+    expect(result.getValue().host).toBe('localhost');
+  });
 });
