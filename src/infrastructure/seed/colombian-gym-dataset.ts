@@ -243,7 +243,7 @@ class ColombianGymDatasetBuilder {
   private readonly registersByDaysAgo = new Map<number, CashRegisterRow>();
   private readonly plansByKey = new Map<PlanKey, MembershipPlanRow>();
   private readonly productStates: ProductState[] = [];
-  private readonly activeMemberIds: string[] = [];
+  private readonly activeMembers: CustomerRow[] = [];
   private readonly usedPhones = new Set<string>();
 
   constructor(options: ColombianGymDatasetOptions) {
@@ -489,7 +489,7 @@ class ColombianGymDatasetBuilder {
       switch (profile.kind) {
         case 'ACTIVE':
           this.createActiveMemberHistory(customer, profile);
-          this.activeMemberIds.push(customer.id);
+          this.activeMembers.push(customer);
           break;
         case 'EXPIRED':
           this.createExpiredMembership(customer, profile.planKey);
@@ -821,10 +821,14 @@ class ColombianGymDatasetBuilder {
 
     if (lines.length === 0) return null;
 
+    // Only members already registered when the sale happens can be on it.
+    const registeredMemberIds = this.activeMembers
+      .filter((member) => member.createdAt.getTime() <= soldAt.getTime())
+      .map((member) => member.id);
     const customerId =
-      this.activeMemberIds.length > 0 &&
+      registeredMemberIds.length > 0 &&
       this.random.chance(CUSTOMER_ON_PRODUCT_SALE_PROBABILITY)
-        ? this.random.pick(this.activeMemberIds)
+        ? this.random.pick(registeredMemberIds)
         : null;
 
     const sale = this.createSale({

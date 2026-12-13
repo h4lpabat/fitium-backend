@@ -252,6 +252,26 @@ describe('buildColombianGymDataset', () => {
     }
   });
 
+  it('never sells to a customer before that customer was registered', () => {
+    for (let randomSeed = 1; randomSeed <= 25; randomSeed += 1) {
+      const generated = build(NOW, randomSeed);
+      const registeredAt = new Map(
+        generated.customers.map((customer) => [
+          customer.id,
+          customer.createdAt.getTime(),
+        ]),
+      );
+
+      const salesBeforeRegistration = generated.sales.filter(
+        (sale) =>
+          sale.customerId !== null &&
+          sale.createdAt.getTime() < registeredAt.get(sale.customerId),
+      );
+
+      expect(salesBeforeRegistration).toEqual([]);
+    }
+  });
+
   it('keeps at most one open cash register, opened today', () => {
     const openRegisters = dataset.cashRegisters.filter(
       (register) => register.status === 'OPEN',
