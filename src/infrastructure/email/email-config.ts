@@ -23,7 +23,9 @@ const MAX_PORT = 65535;
 
 /**
  * Resolves the email settings from the environment. Blank variables count as
- * unset. Errors name the offending variable and never include its value.
+ * unset. The SMTP variables go all together: none selects the console outside
+ * production, a partial set is rejected so that a typo never goes unnoticed.
+ * Errors name the offending variable and never include its value.
  */
 export function resolveEmailConfig(
   env: Record<string, string | undefined>,
@@ -33,22 +35,21 @@ export function resolveEmailConfig(
 
   const missingSmtp = SMTP_VARIABLES.filter((name) => !read(name));
 
-  if (env.NODE_ENV === 'production') {
-    const missing = [
-      ...missingSmtp,
-      ...(read('APP_PUBLIC_URL') ? [] : ['APP_PUBLIC_URL']),
-    ];
-    if (missing.length > 0) {
-      throw new Error(
-        `Missing required environment variables: ${missing.join(', ')}`,
-      );
-    }
+  const isProduction = env.NODE_ENV === 'production';
+  const hasSmtpSettings = missingSmtp.length < SMTP_VARIABLES.length;
+  const missing: string[] =
+    isProduction || hasSmtpSettings ? [...missingSmtp] : [];
+  if (isProduction && !read('APP_PUBLIC_URL')) missing.push('APP_PUBLIC_URL');
+  if (missing.length > 0) {
+    throw new Error(
+      `Missing required environment variables: ${missing.join(', ')}`,
+    );
   }
 
   const appPublicUrl = parseAppPublicUrl(read('APP_PUBLIC_URL'));
   const port = parseSmtpPort(read('SMTP_PORT'));
 
-  if (missingSmtp.length > 0) {
+  if (!hasSmtpSettings) {
     return { kind: 'console', appPublicUrl };
   }
 

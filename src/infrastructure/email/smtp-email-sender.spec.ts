@@ -32,18 +32,32 @@ describe('SmtpEmailSender', () => {
     );
   });
 
-  it.each([
-    [587, false],
-    [465, true],
-  ])('creates the transport for port %i with secure=%s', (port, secure) => {
+  it.each([587, 2525, 25])(
+    'requires STARTTLS on port %i so credentials never travel in clear',
+    (port) => {
+      const { transportFactory } = buildTransport();
+
+      new SmtpEmailSender({ ...config, port }, transportFactory);
+
+      expect(transportFactory).toHaveBeenCalledWith({
+        host: 'smtp-relay.brevo.com',
+        port,
+        secure: false,
+        requireTLS: true,
+        auth: { user: 'mail-login', pass: 'z'.repeat(16) },
+      });
+    },
+  );
+
+  it('uses implicit TLS on port 465', () => {
     const { transportFactory } = buildTransport();
 
-    new SmtpEmailSender({ ...config, port }, transportFactory);
+    new SmtpEmailSender({ ...config, port: 465 }, transportFactory);
 
     expect(transportFactory).toHaveBeenCalledWith({
       host: 'smtp-relay.brevo.com',
-      port,
-      secure,
+      port: 465,
+      secure: true,
       auth: { user: 'mail-login', pass: 'z'.repeat(16) },
     });
   });

@@ -70,16 +70,40 @@ describe('resolveEmailConfig', () => {
   });
 
   it.each(smtpNames)(
-    'falls back to the console outside production when %s is missing',
+    'throws outside production naming %s when the SMTP setup is partial',
     (name) => {
-      expect(resolveEmailConfig({ ...completeEnv, [name]: undefined })).toEqual(
-        {
-          kind: 'console',
-          appPublicUrl: 'https://app.example.com',
-        },
-      );
+      const message = captureErrorMessage({
+        ...completeEnv,
+        [name]: undefined,
+      });
+
+      expect(message).toContain(name);
+      for (const otherName of smtpNames.filter((other) => other !== name)) {
+        expect(message).not.toContain(otherName);
+      }
+      for (const value of Object.values(completeEnv)) {
+        if (value !== '587') expect(message).not.toContain(value);
+      }
     },
   );
+
+  it('names every missing variable when only one SMTP variable is set', () => {
+    const message = captureErrorMessage({ SMTP_PASSWORD: 'z'.repeat(16) });
+
+    for (const name of ['SMTP_HOST', 'SMTP_PORT', 'SMTP_USER', 'MAIL_FROM']) {
+      expect(message).toContain(name);
+    }
+    expect(message).not.toContain('z'.repeat(16));
+  });
+
+  it('treats empty SMTP variables as not set', () => {
+    const emptySmtp = Object.fromEntries(smtpNames.map((name) => [name, '']));
+
+    expect(resolveEmailConfig(emptySmtp)).toEqual({
+      kind: 'console',
+      appPublicUrl: 'http://localhost:5173',
+    });
+  });
 
   it.each(['abc', '587abc', '5.5', '0', '70000'])(
     'throws naming SMTP_PORT for the invalid port "%s"',

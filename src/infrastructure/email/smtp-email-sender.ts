@@ -6,6 +6,7 @@ interface SmtpTransportOptions {
   host: string;
   port: number;
   secure: boolean;
+  requireTLS?: boolean;
   auth: { user: string; pass: string };
 }
 
@@ -32,6 +33,8 @@ export class SmtpEmailSender extends EmailSender {
       host: config.host,
       port: config.port,
       secure: config.port === IMPLICIT_TLS_PORT,
+      // Fail instead of sending credentials in clear if STARTTLS is missing.
+      ...(config.port !== IMPLICIT_TLS_PORT && { requireTLS: true }),
       auth: { user: config.user, pass: config.password },
     });
   }
