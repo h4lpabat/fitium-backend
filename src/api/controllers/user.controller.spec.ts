@@ -2,11 +2,15 @@ import { INestApplication } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import { NextFunction, Request, Response } from 'express';
 import * as request from 'supertest';
+import { IS_PUBLIC_KEY } from 'src/api/decorators/public.decorator';
 import { AllExceptionsFilter } from 'src/api/interceptors/http-exception.filter';
+import { ResponseInterceptor } from 'src/api/interceptors/response.interceptor';
 import { LoginUseCase } from 'src/application/use-cases/auth/login.use-case';
 import { LogoutUseCase } from 'src/application/use-cases/auth/logout.use-case';
 import { RefreshTokenUseCase } from 'src/application/use-cases/auth/refresh-token.use-case';
 import { RegisterAdminUseCase } from 'src/application/use-cases/auth/register-admin.use-case';
+import { RequestPasswordResetUseCase } from 'src/application/use-cases/auth/request-password-reset.use-case';
+import { ResetPasswordUseCase } from 'src/application/use-cases/auth/reset-password.use-case';
 import { FakeAppLogger } from 'src/application/shared/testing/fake-app-logger';
 import { ChangePasswordUseCase } from 'src/application/use-cases/user/change-password.use-case';
 import { ChangeUserStatusUseCase } from 'src/application/use-cases/user/change-user-status.use-case';
@@ -24,6 +28,8 @@ describe('UserController (HTTP)', () => {
   let app: INestApplication;
   const changeStatus = { execute: jest.fn() };
   const logout = { execute: jest.fn() };
+  const requestPasswordReset = { execute: jest.fn() };
+  const resetPassword = { execute: jest.fn() };
 
   beforeAll(async () => {
     const moduleRef = await Test.createTestingModule({
@@ -35,6 +41,11 @@ describe('UserController (HTTP)', () => {
         { provide: RefreshTokenUseCase, useValue: {} },
         { provide: ChangePasswordUseCase, useValue: {} },
         { provide: ChangeUserStatusUseCase, useValue: changeStatus },
+        {
+          provide: RequestPasswordResetUseCase,
+          useValue: requestPasswordReset,
+        },
+        { provide: ResetPasswordUseCase, useValue: resetPassword },
       ],
     }).compile();
 
@@ -50,6 +61,7 @@ describe('UserController (HTTP)', () => {
       next();
     });
     app.useGlobalFilters(new AllExceptionsFilter(new FakeAppLogger()));
+    app.useGlobalInterceptors(new ResponseInterceptor());
     await app.init();
   });
 
@@ -62,6 +74,12 @@ describe('UserController (HTTP)', () => {
     changeStatus.execute.mockResolvedValue(Result.ok(undefined));
     logout.execute.mockReset();
     logout.execute.mockResolvedValue(Result.ok(undefined));
+    requestPasswordReset.execute.mockReset();
+    requestPasswordReset.execute.mockResolvedValue(
+      Result.ok({ message: 'neutral message' }),
+    );
+    resetPassword.execute.mockReset();
+    resetPassword.execute.mockResolvedValue(Result.ok(undefined));
   });
 
   describe('PATCH /auth/change-status/:id', () => {
@@ -113,6 +131,80 @@ describe('UserController (HTTP)', () => {
 
       expect(response.status).toBe(201);
       expect(logout.execute).toHaveBeenCalledWith(ACTOR_ID, 6);
+    });
+  });
+
+  describe.each(['forgotPassword', 'resetPassword'])('%s route', (handler) => {
+    it('is public', () => {
+      const method = Reflect.get(UserController.prototype, handler) as object;
+
+      expect(Reflect.getMetadata(IS_PUBLIC_KEY, method)).toBe(true);
+    });
+  });
+
+  describe('POST /auth/forgot-password', () => {
+    it('answers 200 with the message of the use case and passes only the email', async () => {
+      const response = await request(app.getHttpServer())
+        .post('/auth/forgot-password')
+        .send({ email: '  admin@fitium.test ', extra: 'ignored' });
+
+      expect(response.status).toBe(200);
+      expect(response.body.data).toEqual({ message: 'neutral message' });
+      expect(requestPasswordReset.execute).toHaveBeenCalledWith({
+        email: 'admin@fitium.test',
+      });
+    });
+
+    it.each([
+      ['no body', undefined],
+      ['empty body', {}],
+      ['non-string email', { email: 5 }],
+      ['malformed email', { email: 'not-an-email' }],
+      ['oversized email', { email: `${'a'.repeat(300)}@fitium.test` }],
+    ])('%s -> 400 without calling the use case', async (_label, body) => {
+      const req = request(app.getHttpServer()).post('/auth/forgot-password');
+      const response = await (body === undefined ? req : req.send(body));
+
+      expect(response.status).toBe(400);
+      expect(requestPasswordReset.execute).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('POST /auth/reset-password', () => {
+    const token = 'a'.repeat(43);
+    const newPassword = 'Str0ng#Pass';
+
+    it('answers 200 without data and passes token and newPassword', async () => {
+      const response = await request(app.getHttpServer())
+        .post('/auth/reset-password')
+        .send({ token, newPassword });
+
+      expect(response.status).toBe(200);
+      expect(response.body.data).toBeNull();
+      expect(resetPassword.execute).toHaveBeenCalledWith({
+        token,
+        newPassword,
+      });
+    });
+
+    it.each([
+      ['no body', undefined],
+      ['missing token', { newPassword }],
+      ['empty token', { token: '', newPassword }],
+      ['non-string token', { token: 5, newPassword }],
+      ['token over 200 characters', { token: 'a'.repeat(201), newPassword }],
+      ['missing password', { token }],
+      ['weak password', { token, newPassword: 'password' }],
+      [
+        'password over 128 characters',
+        { token, newPassword: `Aa1#${'a'.repeat(125)}` },
+      ],
+    ])('%s -> 400 without calling the use case', async (_label, body) => {
+      const req = request(app.getHttpServer()).post('/auth/reset-password');
+      const response = await (body === undefined ? req : req.send(body));
+
+      expect(response.status).toBe(400);
+      expect(resetPassword.execute).not.toHaveBeenCalled();
     });
   });
 });

@@ -34,7 +34,7 @@ const NameSchema = z
     message: 'El nombre debe contener al menos una letra',
   });
 
-const EmailSchema = z
+export const EmailSchema = z
   .string({ message: 'El correo debe ser una cadena de texto' })
   .trim()
   .max(
@@ -50,7 +50,7 @@ const EmailSchema = z
   .regex(EMAIL_PATTERN, 'El correo no tiene un formato válido');
 
 /** Contraseña fuerte: longitud, mayúscula, minúscula, número y símbolo. */
-const StrongPasswordSchema = z
+export const StrongPasswordSchema = z
   .string({ message: 'La contraseña debe ser una cadena de texto' })
   .min(
     MIN_PASSWORD_LENGTH,

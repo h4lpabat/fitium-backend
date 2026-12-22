@@ -13,6 +13,7 @@ import { PrismaPaymentRepository } from 'src/infrastructure/persistence/prisma/p
 import { PrismaSaleItemRepository } from 'src/infrastructure/persistence/prisma/prisma-sale-item.repository';
 import { PrismaMembershipRepository } from 'src/infrastructure/persistence/prisma/prisma-membership.repository';
 import { PrismaDashboardRepository } from 'src/infrastructure/persistence/prisma/prisma-dashboard.repository';
+import { PrismaPasswordResetTokenRepository } from 'src/infrastructure/persistence/prisma/prisma-password-reset-token.repository';
 
 @Global()
 @Module({
@@ -29,6 +30,7 @@ import { PrismaDashboardRepository } from 'src/infrastructure/persistence/prisma
     PrismaSaleItemRepository,
     PrismaMembershipRepository,
     PrismaDashboardRepository,
+    PrismaPasswordResetTokenRepository,
     {
       provide: UnitOfWork,
       useClass: PrismaUnitOfWork,
@@ -48,6 +50,7 @@ import { PrismaDashboardRepository } from 'src/infrastructure/persistence/prisma
     PrismaSaleItemRepository,
     PrismaMembershipRepository,
     PrismaDashboardRepository,
+    PrismaPasswordResetTokenRepository,
   ],
 })
 export class PrismaModule {}

@@ -15,6 +15,16 @@ import { PrismaModule } from 'src/prisma/prisma.module';
 import { UserController } from '../controllers/user.controller';
 import { ChangeUserStatusUseCase } from 'src/application/use-cases/user/change-user-status.use-case';
 import { LogoutUseCase } from 'src/application/use-cases/auth/logout.use-case';
+import { RequestPasswordResetUseCase } from 'src/application/use-cases/auth/request-password-reset.use-case';
+import { ResetPasswordUseCase } from 'src/application/use-cases/auth/reset-password.use-case';
+import { EmailSender } from 'src/application/ports/email-sender';
+import { ConsoleEmailSender } from 'src/infrastructure/email/console-email-sender';
+import {
+  EmailConfig,
+  resolveEmailConfig,
+} from 'src/infrastructure/email/email-config';
+import { SmtpEmailSender } from 'src/infrastructure/email/smtp-email-sender';
+import { PrismaPasswordResetTokenRepository } from 'src/infrastructure/persistence/prisma/prisma-password-reset-token.repository';
 
 /**
  * Clave de las huellas de login de los logs (`auth.login.failed`).
@@ -31,6 +41,9 @@ function resolveLoginFingerprintKey(config: ConfigService): string {
   }
   return deriveLoginFingerprintKey(config.getOrThrow('JWT_ACCESS_SECRET'));
 }
+
+/** Email settings, resolved once when the module is built. */
+const EMAIL_CONFIG = Symbol('EMAIL_CONFIG');
 
 @Module({
   imports: [
@@ -51,6 +64,57 @@ function resolveLoginFingerprintKey(config: ConfigService): string {
     {
       provide: TOKEN_SERVICE,
       useClass: JwtTokenService,
+    },
+    {
+      // A bad or incomplete configuration stops the application at startup.
+      provide: EMAIL_CONFIG,
+      useFactory: () => resolveEmailConfig(process.env),
+    },
+    {
+      provide: EmailSender,
+      useFactory: (config: EmailConfig) =>
+        config.kind === 'smtp'
+          ? new SmtpEmailSender(config.smtp)
+          : new ConsoleEmailSender(),
+      inject: [EMAIL_CONFIG],
+    },
+    {
+      // Must stay a singleton: it tracks the requests in progress.
+      provide: RequestPasswordResetUseCase,
+      useFactory: (
+        userRepository: PrismaUserRepository,
+        tokenRepository: PrismaPasswordResetTokenRepository,
+        emailSender: EmailSender,
+        logger: AppLogger,
+        config: EmailConfig,
+      ) =>
+        new RequestPasswordResetUseCase(
+          userRepository,
+          tokenRepository,
+          emailSender,
+          logger,
+          config.appPublicUrl,
+        ),
+      inject: [
+        PrismaUserRepository,
+        PrismaPasswordResetTokenRepository,
+        EmailSender,
+        AppLogger,
+        EMAIL_CONFIG,
+      ],
+    },
+    {
+      provide: ResetPasswordUseCase,
+      useFactory: (
+        tokenRepository: PrismaPasswordResetTokenRepository,
+        passwordHasher: BcryptPasswordHasher,
+        logger: AppLogger,
+      ) => new ResetPasswordUseCase(tokenRepository, passwordHasher, logger),
+      inject: [
+        PrismaPasswordResetTokenRepository,
+        BcryptPasswordHasher,
+        AppLogger,
+      ],
     },
     {
       provide: RegisterAdminUseCase,

@@ -14,6 +14,8 @@ import { RegisterAdminUseCase } from 'src/application/use-cases/auth/register-ad
 import { LoginUseCase } from 'src/application/use-cases/auth/login.use-case';
 import { RefreshTokenUseCase } from 'src/application/use-cases/auth/refresh-token.use-case';
 import { ChangePasswordUseCase } from 'src/application/use-cases/user/change-password.use-case';
+import { RequestPasswordResetUseCase } from 'src/application/use-cases/auth/request-password-reset.use-case';
+import { ResetPasswordUseCase } from 'src/application/use-cases/auth/reset-password.use-case';
 import { TokenPayload } from 'src/domain/services/token.service';
 import { CurrentUser } from '../decorators/current-user.decorator';
 import { Public } from '../decorators/public.decorator';
@@ -25,6 +27,12 @@ import {
   RegisterAdminRequestDto,
   RegisterAdminSchema,
 } from '../dtos/user/register-admin.request';
+import {
+  ForgotPasswordRequestDto,
+  ForgotPasswordSchema,
+  ResetPasswordRequestDto,
+  ResetPasswordSchema,
+} from '../dtos/user/password-reset.request';
 import {
   RefreshTokenRequestDto,
   RefreshTokenSchema,
@@ -47,6 +55,8 @@ export class UserController {
     private readonly _refreshTokenUseCase: RefreshTokenUseCase,
     private readonly _changePasswordUseCase: ChangePasswordUseCase,
     private readonly _changeStatusUseCase: ChangeUserStatusUseCase,
+    private readonly _requestPasswordResetUseCase: RequestPasswordResetUseCase,
+    private readonly _resetPasswordUseCase: ResetPasswordUseCase,
   ) {}
 
   @Post('/register')
@@ -87,6 +97,26 @@ export class UserController {
     request: RefreshTokenRequestDto,
   ) {
     return unwrap(await this._refreshTokenUseCase.execute(request));
+  }
+
+  @Public()
+  @Post('/forgot-password')
+  @HttpCode(HttpStatus.OK)
+  async forgotPassword(
+    @Body(new ZodValidationPipe(ForgotPasswordSchema))
+    request: ForgotPasswordRequestDto,
+  ) {
+    return unwrap(await this._requestPasswordResetUseCase.execute(request));
+  }
+
+  @Public()
+  @Post('/reset-password')
+  @HttpCode(HttpStatus.OK)
+  async resetPassword(
+    @Body(new ZodValidationPipe(ResetPasswordSchema))
+    request: ResetPasswordRequestDto,
+  ) {
+    return unwrap(await this._resetPasswordUseCase.execute(request));
   }
 
   @Patch('/change-password/:id')
