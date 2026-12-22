@@ -20,6 +20,8 @@ export interface IssuedResetToken {
 
 export class InMemoryPasswordResetTokenRepository implements PasswordResetTokenRepository {
   readonly tokens: IssuedResetToken[] = [];
+  /** Password hashes written by consumed tokens, by user id. */
+  readonly passwordHashes = new Map<string, string>();
   /** When set, every operation fails with this error. */
   failure: RepositoryError | null = null;
 
@@ -55,10 +57,22 @@ export class InMemoryPasswordResetTokenRepository implements PasswordResetTokenR
     );
   }
 
-  async consumeAndSetPassword(): Promise<
-    Result<ConsumeResetTokenOutcome, RepositoryError>
-  > {
-    throw new Error('Not needed by these specs');
+  async consumeAndSetPassword(
+    tokenHash: string,
+    newPasswordHash: string,
+    now: Date,
+  ): Promise<Result<ConsumeResetTokenOutcome, RepositoryError>> {
+    if (this.failure) return Result.fail(this.failure);
+    const match = this.tokens.find(
+      (token) =>
+        token.tokenHash === tokenHash &&
+        token.usedAt === null &&
+        token.expiresAt > now,
+    );
+    if (!match) return Result.ok('INVALID');
+    match.usedAt = now;
+    this.passwordHashes.set(match.userId, newPasswordHash);
+    return Result.ok('RESET');
   }
 }
 
