@@ -22,6 +22,8 @@ export class InMemoryPasswordResetTokenRepository implements PasswordResetTokenR
   readonly tokens: IssuedResetToken[] = [];
   /** Password hashes written by consumed tokens, by user id. */
   readonly passwordHashes = new Map<string, string>();
+  /** Users deactivated after their link was issued. */
+  readonly inactiveUserIds = new Set<string>();
   /** When set, every operation fails with this error. */
   failure: RepositoryError | null = null;
 
@@ -69,7 +71,9 @@ export class InMemoryPasswordResetTokenRepository implements PasswordResetTokenR
         token.usedAt === null &&
         token.expiresAt > now,
     );
-    if (!match) return Result.ok('INVALID');
+    if (!match || this.inactiveUserIds.has(match.userId)) {
+      return Result.ok('INVALID');
+    }
     match.usedAt = now;
     this.passwordHashes.set(match.userId, newPasswordHash);
     return Result.ok('RESET');

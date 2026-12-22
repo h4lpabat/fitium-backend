@@ -143,6 +143,21 @@ describe('ResetPasswordUseCase', () => {
     },
   );
 
+  it('rejects the link of a user deactivated after it was issued', async () => {
+    await issueToken();
+    tokens.inactiveUserIds.add(USER_ID);
+
+    const result = await execute();
+
+    expect(result.isFailure()).toBe(true);
+    expect(result.getError().code).toBe(
+      AuthErrorCode.PASSWORD_RESET_TOKEN_INVALID,
+    );
+    expect(tokens.passwordHashes.has(USER_ID)).toBe(false);
+    // Rolled back like the real transaction: the token stays unused.
+    expect(tokens.tokens[0].usedAt).toBeNull();
+  });
+
   it('maps a hasher failure to AUTH_PASSWORD_HASH_FAILED', async () => {
     hasher.failure = new Error('bcrypt down');
     const consume = jest.spyOn(tokens, 'consumeAndSetPassword');
