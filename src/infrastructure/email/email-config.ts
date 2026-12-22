@@ -71,6 +71,10 @@ function parseAppPublicUrl(value: string | undefined): string {
   if (!/^https?:\/\//i.test(value) || !isParsableUrl(value)) {
     throw new Error('APP_PUBLIC_URL must be an absolute http(s) URL');
   }
+  // The reset link appends its own "#/..." route, which a hash or query breaks.
+  if (/[?#]/.test(value)) {
+    throw new Error('APP_PUBLIC_URL must not contain "?" or "#"');
+  }
   return value;
 }
 

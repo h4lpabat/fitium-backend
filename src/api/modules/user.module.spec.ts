@@ -235,6 +235,26 @@ describe('UserModule: password reset wiring', () => {
     },
   );
 
+  it('warns at startup that the console sender is active', async () => {
+    const logger = new FakeAppLogger();
+    clearEmailEnv();
+    const moduleRef = await Test.createTestingModule({
+      imports: [ConfigModule, LoggingModule, UserModule],
+    })
+      .overrideProvider(PrismaService)
+      .useValue({})
+      .overrideProvider(AppLogger)
+      .useValue(logger)
+      .compile();
+    try {
+      await moduleRef.init();
+
+      expect(logger.findAll('email.console_sender_active')).toHaveLength(1);
+    } finally {
+      await moduleRef.close();
+    }
+  });
+
   it('fails at startup when the email settings are incomplete', async () => {
     await expect(
       compileWith({ SMTP_HOST: 'mail-host.invalid' }),

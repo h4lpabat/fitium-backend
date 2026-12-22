@@ -72,11 +72,11 @@ const EMAIL_CONFIG = Symbol('EMAIL_CONFIG');
     },
     {
       provide: EmailSender,
-      useFactory: (config: EmailConfig) =>
+      useFactory: (config: EmailConfig, logger: AppLogger) =>
         config.kind === 'smtp'
-          ? new SmtpEmailSender(config.smtp)
-          : new ConsoleEmailSender(),
-      inject: [EMAIL_CONFIG],
+          ? new SmtpEmailSender(config.smtp, logger)
+          : new ConsoleEmailSender(logger),
+      inject: [EMAIL_CONFIG, AppLogger],
     },
     {
       // Must stay a singleton: it tracks the requests in progress.

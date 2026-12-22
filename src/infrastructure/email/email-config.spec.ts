@@ -135,6 +135,21 @@ describe('resolveEmailConfig', () => {
     }
   });
 
+  it.each([
+    'https://gym.example.com/#/login',
+    'https://gym.example.com/#',
+    'https://gym.example.com?ref=mail',
+    'https://gym.example.com/?',
+  ])('rejects "%s" because of its hash or query', (url) => {
+    const message = captureErrorMessage({
+      ...completeEnv,
+      APP_PUBLIC_URL: url,
+    });
+
+    expect(message).toContain('APP_PUBLIC_URL');
+    expect(message).not.toContain('gym.example.com');
+  });
+
   it('validates APP_PUBLIC_URL even without SMTP settings', () => {
     expect(captureErrorMessage({ APP_PUBLIC_URL: 'not-a-url' })).toContain(
       'APP_PUBLIC_URL',
