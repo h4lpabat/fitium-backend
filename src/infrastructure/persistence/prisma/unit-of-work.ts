@@ -23,7 +23,7 @@ import {
 } from 'src/application/errors/error.mapper';
 import { DomainError } from 'src/domain/errors/domain.error';
 import { RepositoryError } from 'src/domain/errors/repository.error';
-import { mapPrismaError } from './prisma-error.mapper';
+import { isTransactionApiError, mapPrismaError } from './prisma-error.mapper';
 
 @Injectable()
 export class PrismaUnitOfWork extends UnitOfWork {
@@ -127,12 +127,4 @@ export function translateTransactionError(error: unknown): Error {
   }
 
   return error instanceof Error ? error : new Error('Error en la transacción');
-}
-
-const TRANSACTION_API_CODES = new Set(['P2028', 'P2034']);
-
-function isTransactionApiError(error: unknown): boolean {
-  if (typeof error !== 'object' || error === null) return false;
-  const code = (error as { code?: unknown }).code;
-  return typeof code === 'string' && TRANSACTION_API_CODES.has(code);
 }

@@ -12,7 +12,7 @@ import {
 import { Prisma, User as PrismaUser } from 'src/generated/prisma/client';
 import { PrismaService } from 'src/prisma/prisma.service';
 import { Result } from 'src/shared/result';
-import { mapPrismaError } from './prisma-error.mapper';
+import { isTransactionApiError, mapPrismaError } from './prisma-error.mapper';
 import { UUID_PATTERN } from 'src/shared/constants';
 
 const USER_ENTITY = 'User';
@@ -574,12 +574,4 @@ export class PrismaUserRepository implements UserRepository {
       updatedAt: user.updatedAt,
     });
   }
-}
-
-const TRANSACTION_API_CODES = new Set(['P2028', 'P2034']);
-
-function isTransactionApiError(error: unknown): boolean {
-  if (typeof error !== 'object' || error === null) return false;
-  const code = (error as { code?: unknown }).code;
-  return typeof code === 'string' && TRANSACTION_API_CODES.has(code);
 }

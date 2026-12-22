@@ -11,9 +11,11 @@ import {
 import { PrismaService } from 'src/prisma/prisma.service';
 import { UUID_PATTERN } from 'src/shared/constants';
 import { Result } from 'src/shared/result';
-import { mapPrismaError } from './prisma-error.mapper';
+import { isTransactionApiError, mapPrismaError } from './prisma-error.mapper';
 
 const TOKEN_ENTITY = 'PasswordResetToken';
+// Same limits as UnitOfWork.
+const TRANSACTION_OPTIONS = { maxWait: 5000, timeout: 10000 };
 
 /** Thrown inside the transaction to roll back the consumption of the token. */
 class UnusableResetToken extends Error {}
@@ -44,7 +46,7 @@ export class PrismaPasswordResetTokenRepository implements PasswordResetTokenRep
         await client.passwordResetToken.create({
           data: { userId: id, tokenHash, expiresAt, createdAt: now },
         });
-      });
+      }, TRANSACTION_OPTIONS);
     } catch (error) {
       return this.failure(error, 'Error guardando el enlace de recuperación', {
         entity: TOKEN_ENTITY,
@@ -120,7 +122,13 @@ export class PrismaPasswordResetTokenRepository implements PasswordResetTokenRep
         if (updated.count !== 1) {
           throw new UnusableResetToken();
         }
-      });
+
+        // No other link of this user survives a successful reset.
+        await client.passwordResetToken.updateMany({
+          where: { userId: token.userId, usedAt: null },
+          data: { usedAt: now },
+        });
+      }, TRANSACTION_OPTIONS);
     } catch (error) {
       if (error instanceof UnusableResetToken) {
         return Result.ok<ConsumeResetTokenOutcome, RepositoryError>('INVALID');
@@ -157,6 +165,15 @@ export class PrismaPasswordResetTokenRepository implements PasswordResetTokenRep
     fallback: string,
     meta: RepositoryErrorMeta,
   ): Result<T, RepositoryError> {
+    if (isTransactionApiError(error)) {
+      return Result.fail<T, RepositoryError>(
+        RepositoryError.unavailable(
+          'Conflicto o interrupción de transacción; reintente la operación',
+          { cause: error, meta },
+        ),
+      );
+    }
+
     return Result.fail<T, RepositoryError>(
       mapPrismaError(error, fallback, meta),
     );

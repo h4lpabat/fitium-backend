@@ -7,6 +7,7 @@ const TOKEN_HASH = 'b'.repeat(64);
 const PASSWORD_HASH = '$2b$10$zyxwvutsrqponmlkjihgfezyxwvutsrqponmlkjihgfe9876';
 const NOW = new Date('2026-12-21T10:00:00.000Z');
 const EXPIRES_AT = new Date('2026-12-21T10:30:00.000Z');
+const TRANSACTION_OPTIONS = { maxWait: 5000, timeout: 10000 };
 
 function setup() {
   const tx = {
@@ -183,6 +184,91 @@ describe('PrismaPasswordResetTokenRepository', () => {
       expect(result.isSuccess()).toBe(true);
       expect(result.getValue()).toBe('INVALID');
     });
+  });
+
+  describe('sibling tokens', () => {
+    it('marks every other unused token of the user as used after setting the password', async () => {
+      const { repository, tx } = setup();
+
+      await repository.consumeAndSetPassword(TOKEN_HASH, PASSWORD_HASH, NOW);
+
+      expect(tx.passwordResetToken.updateMany).toHaveBeenCalledTimes(2);
+      expect(tx.passwordResetToken.updateMany).toHaveBeenLastCalledWith({
+        where: { userId: USER_ID, usedAt: null },
+        data: { usedAt: NOW },
+      });
+      expect(tx.user.updateMany.mock.invocationCallOrder[0]).toBeLessThan(
+        tx.passwordResetToken.updateMany.mock.invocationCallOrder[1],
+      );
+    });
+
+    it('leaves the other tokens alone when the user is not active', async () => {
+      const { repository, tx } = setup();
+      tx.user.updateMany.mockResolvedValue({ count: 0 });
+
+      await repository.consumeAndSetPassword(TOKEN_HASH, PASSWORD_HASH, NOW);
+
+      expect(tx.passwordResetToken.updateMany).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  it('rolls back and returns INVALID when the consumed token row cannot be read', async () => {
+    const { repository, tx, rollbacks } = setup();
+    tx.passwordResetToken.findUnique.mockResolvedValue(null);
+
+    const result = await repository.consumeAndSetPassword(
+      TOKEN_HASH,
+      PASSWORD_HASH,
+      NOW,
+    );
+
+    expect(rollbacks).toHaveLength(1);
+    expect(result.getValue()).toBe('INVALID');
+    expect(tx.user.updateMany).not.toHaveBeenCalled();
+  });
+
+  describe('transaction limits', () => {
+    const operations = {
+      issue: (repository: PrismaPasswordResetTokenRepository) =>
+        repository.issue(USER_ID, TOKEN_HASH, EXPIRES_AT, NOW),
+      consumeAndSetPassword: (repository: PrismaPasswordResetTokenRepository) =>
+        repository.consumeAndSetPassword(TOKEN_HASH, PASSWORD_HASH, NOW),
+    };
+
+    it.each(Object.entries(operations))(
+      '%s() runs with the same limits as UnitOfWork',
+      async (_name, run) => {
+        const { repository, prisma } = setup();
+
+        await run(repository);
+
+        expect(prisma.$transaction).toHaveBeenCalledWith(
+          expect.any(Function),
+          TRANSACTION_OPTIONS,
+        );
+      },
+    );
+
+    it.each(
+      Object.entries(operations).flatMap(([name, run]) =>
+        ['P2028', 'P2034'].map((code) => [name, code, run] as const),
+      ),
+    )(
+      '%s() maps an interrupted transaction (%s) to a retryable UNAVAILABLE error',
+      async (_name, code, run) => {
+        const { repository, prisma } = setup();
+        const failure = Object.assign(new Error('transaction closed'), {
+          code,
+        });
+        prisma.$transaction.mockRejectedValue(failure);
+
+        const result = await run(repository);
+
+        expect(result.isFailure()).toBe(true);
+        expect((result.getError() as RepositoryError).code).toBe('UNAVAILABLE');
+        expect((result.getError() as RepositoryError).cause).toBe(failure);
+      },
+    );
   });
 
   describe('failures', () => {

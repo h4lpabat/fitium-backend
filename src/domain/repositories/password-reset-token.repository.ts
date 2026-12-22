@@ -22,8 +22,9 @@ export interface PasswordResetTokenRepository {
 
   /**
    * Transaction: token unused and not expired -> `usedAt = now`; active user ->
-   * new `passwordHash`, `tokenVersion + 1`, refresh fields null. Otherwise
-   * roll back and return 'INVALID'.
+   * new `passwordHash`, `tokenVersion + 1`, refresh fields null, and every
+   * other unused token of that user -> `usedAt = now`. Otherwise roll back and
+   * return 'INVALID'.
    */
   consumeAndSetPassword(
     tokenHash: string,

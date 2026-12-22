@@ -643,3 +643,16 @@ function readErrorCode(error: Record<string, unknown>): string | undefined {
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null;
 }
+
+const TRANSACTION_API_CODES = new Set(['P2028', 'P2034']);
+
+/**
+ * Interrupted interactive transaction. Prisma 7 throws P2028 as a
+ * `TransactionManagerError`, which `mapPrismaError` does not recognise by
+ * class, so it is matched by `code`.
+ */
+export function isTransactionApiError(error: unknown): boolean {
+  if (typeof error !== 'object' || error === null) return false;
+  const code = (error as { code?: unknown }).code;
+  return typeof code === 'string' && TRANSACTION_API_CODES.has(code);
+}
