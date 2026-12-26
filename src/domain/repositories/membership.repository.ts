@@ -23,6 +23,13 @@ export interface MembershipFilters {
    * CANCELLED. Combined with every other filter (AND).
    */
   activeOn?: Date;
+  /**
+   * Calendar day (00:00Z): only memberships with `endDate >= endDateFrom`
+   * (`endDate` is exclusive), with the same exclusions as `activeOn`. It also
+   * returns running and scheduled memberships, so the caller can tell which
+   * expired ones were renewed.
+   */
+  endDateFrom?: Date;
 }
 
 /**

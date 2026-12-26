@@ -5,24 +5,27 @@ import { paginationFields } from '../shared/pagination';
 
 const ACTIVE_ON_MESSAGE =
   'La fecha de vigencia no es válida (formato AAAA-MM-DD)';
+const END_DATE_FROM_MESSAGE =
+  'La fecha de vencimiento inicial no es válida (formato AAAA-MM-DD)';
 
 /**
  * Calendar day `YYYY-MM-DD` as a `Date` at 00:00Z, the same convention as the
  * `@db.Date` membership columns. Rejects non-existent days (`2026-02-30`)
  * and anything with a time part.
  */
-const activeOnFilter = z
-  .string({ message: ACTIVE_ON_MESSAGE })
-  .trim()
-  .transform((value, ctx) => {
-    if (bogotaDayRange(value) === null) {
-      ctx.addIssue({ code: 'custom', message: ACTIVE_ON_MESSAGE });
-      return z.NEVER;
-    }
+const calendarDayFilter = (message: string) =>
+  z
+    .string({ message })
+    .trim()
+    .transform((value, ctx) => {
+      if (bogotaDayRange(value) === null) {
+        ctx.addIssue({ code: 'custom', message });
+        return z.NEVER;
+      }
 
-    return new Date(`${value}T00:00:00.000Z`);
-  })
-  .optional();
+      return new Date(`${value}T00:00:00.000Z`);
+    })
+    .optional();
 
 /**
  * `GET /memberships`: filtros opcionales, paginado. `status` es el estado
@@ -30,6 +33,8 @@ const activeOnFilter = z
  * EXPIRED. `activeOn` keeps only the memberships covering that calendar
  * day (`startDate <= activeOn < endDate`), excluding CANCELLED memberships
  * and cancelled sales; it cannot be combined with `status=CANCELLED`.
+ * `endDateFrom` keeps the memberships with `endDate >= endDateFrom`, with the
+ * same exclusions and restriction.
  */
 export const FindAllMembershipsSchema = z
   .strictObject({
@@ -41,7 +46,8 @@ export const FindAllMembershipsSchema = z
         message: 'El estado debe ser ACTIVE, EXPIRED o CANCELLED',
       })
       .optional(),
-    activeOn: activeOnFilter,
+    activeOn: calendarDayFilter(ACTIVE_ON_MESSAGE),
+    endDateFrom: calendarDayFilter(END_DATE_FROM_MESSAGE),
     ...paginationFields,
   })
   .refine(
@@ -51,6 +57,16 @@ export const FindAllMembershipsSchema = z
     {
       message:
         'No se puede filtrar por membresías anuladas en una fecha de vigencia',
+      path: ['status'],
+    },
+  )
+  .refine(
+    (query) =>
+      query.endDateFrom === undefined ||
+      query.status !== MembershipStatusEnum.CANCELLED,
+    {
+      message:
+        'No se puede filtrar por membresías anuladas en una fecha de vencimiento',
       path: ['status'],
     },
   );

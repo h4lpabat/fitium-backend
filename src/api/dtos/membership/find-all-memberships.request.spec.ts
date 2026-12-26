@@ -100,6 +100,40 @@ describe('FindAllMembershipsSchema', () => {
     ).toBe(true);
   });
 
+  it('endDateFrom: YYYY-MM-DD becomes the calendar day at 00:00Z', () => {
+    expect(
+      FindAllMembershipsSchema.parse({ endDateFrom: '2026-11-14' }),
+    ).toEqual({
+      endDateFrom: new Date('2026-11-14T00:00:00.000Z'),
+      page: 1,
+      pageSize: 50,
+    });
+  });
+
+  it('endDateFrom: rejects anything that is not an existing YYYY-MM-DD day', () => {
+    for (const endDateFrom of ['', '2026-02-30', '14/11/2026', 'today']) {
+      const parsed = FindAllMembershipsSchema.safeParse({ endDateFrom });
+      expect(parsed.success).toBe(false);
+      expect(parsed.error?.issues[0]?.message).toBe(
+        'La fecha de vencimiento inicial no es válida (formato AAAA-MM-DD)',
+      );
+    }
+  });
+
+  it('endDateFrom with status CANCELLED -> invalid (400): it never returns cancelled memberships', () => {
+    const parsed = FindAllMembershipsSchema.safeParse({
+      endDateFrom: '2026-11-14',
+      status: 'CANCELLED',
+    });
+
+    expect(parsed.success).toBe(false);
+    expect(parsed.error?.issues[0]).toMatchObject({
+      message:
+        'No se puede filtrar por membresías anuladas en una fecha de vencimiento',
+      path: ['status'],
+    });
+  });
+
   it('rechaza page < 1 y pageSize fuera de 1..100', () => {
     for (const query of [{ page: '0' }, { pageSize: '0' }, { pageSize: '101' }]) {
       expect(FindAllMembershipsSchema.safeParse(query).success).toBe(false);

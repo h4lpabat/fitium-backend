@@ -156,6 +156,19 @@ describe('Consultas de membresías', () => {
     ]);
   });
 
+  it('findAll forwards endDateFrom to the repository filters', async () => {
+    const { findAll, repos } = setup();
+    const endDateFrom = day('2026-10-01');
+
+    const result = await findAll.execute({ endDateFrom });
+
+    expect(result.isSuccess()).toBe(true);
+    expect(repos.membershipRepository.findPage).toHaveBeenCalledWith(
+      { endDateFrom, today: TODAY },
+      { page: 1, pageSize: 50 },
+    );
+  });
+
   it('findAll sin página pedida usa la página 1 de 50', async () => {
     const { findAll, repos } = setup();
 

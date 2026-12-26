@@ -283,6 +283,52 @@ describe('PrismaMembershipRepository', () => {
     expect(client.membership.findMany).not.toHaveBeenCalled();
   });
 
+  it('findPage endDateFrom: endDate >= calendar day, no CANCELLED membership or sale, ANDed with activeOn', async () => {
+    const { client, repository } = setup();
+    const day = new Date('2026-10-20T00:00:00.000Z');
+
+    await repository.findPage(
+      { endDateFrom: new Date('2026-10-20T15:30:00.000Z') },
+      { page: 1, pageSize: 50 },
+    );
+    await repository.findPage(
+      { activeOn: day, endDateFrom: day },
+      { page: 1, pageSize: 50 },
+    );
+
+    const notCancelled = {
+      status: { not: 'CANCELLED' },
+      sale: { status: { not: 'CANCELLED' } },
+    };
+    const endDateFromWhere = { endDate: { gte: day }, ...notCancelled };
+    const wheres = client.membership.findMany.mock.calls.map(
+      (call: unknown[]) => (call[0] as { where: unknown }).where,
+    );
+    expect(wheres).toEqual([
+      { AND: [endDateFromWhere] },
+      {
+        AND: [
+          { startDate: { lte: day }, endDate: { gt: day }, ...notCancelled },
+          endDateFromWhere,
+        ],
+      },
+    ]);
+  });
+
+  it('findPage endDateFrom invalid -> VALIDATION on field endDateFrom without querying', async () => {
+    const { client, repository } = setup();
+
+    const result = await repository.findPage(
+      { endDateFrom: new Date('not a date') },
+      { page: 1, pageSize: 50 },
+    );
+
+    expect(result.getError().code).toBe('VALIDATION');
+    expect(result.getError().meta).toMatchObject({ field: 'endDateFrom' });
+    expect(client.membership.count).not.toHaveBeenCalled();
+    expect(client.membership.findMany).not.toHaveBeenCalled();
+  });
+
   it('findPage: página o tamaño inválidos -> VALIDATION sin consultar', async () => {
     const { client, repository } = setup();
 

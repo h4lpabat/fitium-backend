@@ -10,4 +10,9 @@ export interface FindAllMembershipsInput extends PageInput {
    * (`startDate <= activeOn < endDate`), excluding CANCELLED.
    */
   activeOn?: Date;
+  /**
+   * Calendar day (00:00Z): only memberships with `endDate >= endDateFrom`,
+   * excluding CANCELLED.
+   */
+  endDateFrom?: Date;
 }

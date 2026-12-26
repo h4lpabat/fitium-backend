@@ -455,33 +455,56 @@ export class PrismaMembershipRepository implements MembershipRepository {
       Object.assign(where, statusWhere.getValue());
     }
 
+    // Nested under AND so they never overwrite the `status` / `endDate` keys
+    // set by the effective-status filter.
+    const dateConditions: Prisma.MembershipWhereInput[] = [];
+    // Cancelling a sale only cancels memberships that are still running; one
+    // that had already expired keeps EXPIRED, so the sale status is checked
+    // too (`sale` is required on Membership).
+    const notCancelled: Prisma.MembershipWhereInput = {
+      status: { not: MembershipStatus.CANCELLED },
+      sale: { status: { not: SaleStatus.CANCELLED } },
+    };
+
     if (filters.activeOn !== undefined) {
       const activeOn = filters.activeOn;
       if (!(activeOn instanceof Date) || Number.isNaN(activeOn.getTime())) {
         return Result.fail(
-          RepositoryError.validation('La fecha de vigencia no es válida', {
-            meta: {
-              entity: MEMBERSHIP_ENTITY,
-              field: 'activeOn',
-              operation: 'read',
-            },
-          }),
+          this.invalidFilterDate(
+            'activeOn',
+            'La fecha de vigencia no es válida',
+          ),
         );
       }
       const day = toCalendarDate(activeOn);
-      // Nested under AND so it never overwrites the `status` / `endDate`
-      // keys set by the effective-status filter.
-      where.AND = [
-        {
-          startDate: { lte: day },
-          endDate: { gt: day },
-          status: { not: MembershipStatus.CANCELLED },
-          // Cancelling a sale only cancels memberships that are still
-          // running; one that had already expired keeps EXPIRED, so the
-          // sale status is checked too (`sale` is required on Membership).
-          sale: { status: { not: SaleStatus.CANCELLED } },
-        },
-      ];
+      dateConditions.push({
+        startDate: { lte: day },
+        endDate: { gt: day },
+        ...notCancelled,
+      });
+    }
+
+    if (filters.endDateFrom !== undefined) {
+      const endDateFrom = filters.endDateFrom;
+      if (
+        !(endDateFrom instanceof Date) ||
+        Number.isNaN(endDateFrom.getTime())
+      ) {
+        return Result.fail(
+          this.invalidFilterDate(
+            'endDateFrom',
+            'La fecha de vencimiento inicial no es válida',
+          ),
+        );
+      }
+      dateConditions.push({
+        endDate: { gte: toCalendarDate(endDateFrom) },
+        ...notCancelled,
+      });
+    }
+
+    if (dateConditions.length > 0) {
+      where.AND = dateConditions;
     }
 
     return Result.ok(where);
@@ -536,6 +559,15 @@ export class PrismaMembershipRepository implements MembershipRepository {
     }
 
     return Result.ok(toCalendarDate(date).toISOString().slice(0, 10));
+  }
+
+  private invalidFilterDate(
+    field: 'activeOn' | 'endDateFrom',
+    message: string,
+  ): RepositoryError {
+    return RepositoryError.validation(message, {
+      meta: { entity: MEMBERSHIP_ENTITY, field, operation: 'read' },
+    });
   }
 
   private invalidDate(operation: RepositoryOperation): RepositoryError {
