@@ -58,6 +58,13 @@ export function mapPrismaError(
     });
   }
 
+  if (isTransactionApiError(error)) {
+    return RepositoryError.unavailable(
+      'Conflicto o interrupción de transacción; reintente la operación',
+      { cause: error, meta },
+    );
+  }
+
   const operational = mapOperationalError(error, meta);
   if (operational) return operational;
 
@@ -648,8 +655,8 @@ const TRANSACTION_API_CODES = new Set(['P2028', 'P2034']);
 
 /**
  * Interrupted interactive transaction. Prisma 7 throws P2028 as a
- * `TransactionManagerError`, which `mapPrismaError` does not recognise by
- * class, so it is matched by `code`.
+ * `TransactionManagerError`, not as a `PrismaClientKnownRequestError`, so it
+ * is matched by `code`.
  */
 export function isTransactionApiError(error: unknown): boolean {
   if (typeof error !== 'object' || error === null) return false;

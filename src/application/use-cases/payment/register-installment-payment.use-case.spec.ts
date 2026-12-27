@@ -80,6 +80,7 @@ function toSale(row: SaleRow): Sale {
   const cancelled = row.status === SaleStatusEnum.CANCELLED;
   return Sale.fromPersistence({
     id: row.id,
+    saleNumber: 45,
     cashRegisterId: SALE_CASH_ID,
     userId: USER_ID,
     customerId: CUSTOMER_ID,

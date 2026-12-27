@@ -9,6 +9,8 @@ import { SaleItemOutput } from '../../sale-item/dtos/sale-item.output';
 /** Cabecera de una venta (listados). */
 export interface SaleOutput {
   id: string;
+  /** Consecutive number of the sale (1, 2, 3...). */
+  saleNumber: number;
   cashRegisterId: string;
   userId: string;
   customerId: string | null;

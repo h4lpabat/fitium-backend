@@ -34,6 +34,7 @@ const ok = <T>(value: T) => Result.ok<T, RepositoryError>(value);
 function makeSale(): Sale {
   return Sale.fromPersistence({
     id: SALE_ID,
+    saleNumber: 45,
     cashRegisterId: CASH_ID,
     userId: USER_ID,
     customerId: CUSTOMER_ID,
@@ -148,6 +149,7 @@ describe('FindAllSalesUseCase', () => {
       paymentType: PaymentTypeEnum.INSTALLMENTS,
       startDate,
       endDate,
+      saleNumber: 45,
       page: 2,
       pageSize: 5,
     });
@@ -160,6 +162,7 @@ describe('FindAllSalesUseCase', () => {
         type: PaymentTypeEnum.INSTALLMENTS,
         startDate,
         endDate,
+        saleNumber: 45,
       },
       { page: 2, pageSize: 5 },
     );
@@ -169,6 +172,7 @@ describe('FindAllSalesUseCase', () => {
     expect(result.getValue().items).toEqual([
       {
         id: SALE_ID,
+        saleNumber: 45,
         cashRegisterId: CASH_ID,
         userId: USER_ID,
         customerId: CUSTOMER_ID,
@@ -232,6 +236,7 @@ describe('FindByIdSaleUseCase', () => {
 
     const out = result.getValue();
     expect(out.id).toBe(SALE_ID);
+    expect(out.saleNumber).toBe(45);
     expect(out.userId).toBe(USER_ID);
     expect(out.items).toEqual([
       expect.objectContaining({ planId: PLAN_ID, productId: null }),

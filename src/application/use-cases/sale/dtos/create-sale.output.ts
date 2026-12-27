@@ -22,6 +22,8 @@ export interface CreateSalePaymentOutput {
 
 export interface CreateSaleOutput {
   id: string;
+  /** Consecutive number of the sale (1, 2, 3...). */
+  saleNumber: number;
   cashRegisterId: string;
   customerId: string | null;
   paymentType: PaymentTypeEnum;

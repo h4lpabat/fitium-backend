@@ -23,6 +23,7 @@ export interface CustomerHistoryMembershipOutput {
 
 export interface CustomerHistorySaleOutput {
   id: string;
+  saleNumber: number;
   createdAt: Date;
   paymentType: PaymentTypeEnum;
   total: number;

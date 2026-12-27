@@ -41,6 +41,7 @@ function buildSale(props: {
 }): Sale {
   return Sale.fromPersistence({
     id: props.id,
+    saleNumber: 45,
     cashRegisterId: CASH_REGISTER_ID,
     userId: USER_ID,
     customerId: CUSTOMER_ID,
@@ -198,6 +199,7 @@ describe('GetCustomerHistoryUseCase', () => {
       status: true,
     });
     expect(history.pendingBalance).toBe(40_000);
+    expect(history.sales[0].saleNumber).toBe(45);
     expect(history.currentMembership).toMatchObject({
       id: currentMembership.id,
       planName: 'Mensual',

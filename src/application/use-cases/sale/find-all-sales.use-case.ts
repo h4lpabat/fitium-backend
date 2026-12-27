@@ -45,6 +45,7 @@ export class FindAllSalesUseCase {
             customerId: input.customerId,
             status: input.status,
             type: input.paymentType,
+            saleNumber: input.saleNumber,
             startDate: input.startDate,
             endDate: input.endDate,
           },

@@ -9,6 +9,7 @@ export interface FindAllSalesInput extends PageInput {
   customerId?: string;
   status?: SaleStatusEnum;
   paymentType?: PaymentTypeEnum;
+  saleNumber?: number;
   startDate?: Date;
   endDate?: Date;
 }

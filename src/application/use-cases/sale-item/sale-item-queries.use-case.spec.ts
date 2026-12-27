@@ -28,6 +28,7 @@ const NOW = new Date('2026-01-10T10:00:00.000Z');
 function makeSale(): Sale {
   return Sale.fromPersistence({
     id: SALE_ID,
+    saleNumber: 45,
     cashRegisterId: CASH_ID,
     userId: USER_ID,
     customerId: null,

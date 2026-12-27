@@ -39,6 +39,21 @@ describe('buildColombianGymDataset', () => {
     expect(build()).toEqual(dataset);
   });
 
+  it('numbers the sales from 1 without gaps, in chronological order', () => {
+    const chronological = [...dataset.sales].sort(
+      (first, second) => first.saleNumber - second.saleNumber,
+    );
+
+    expect(chronological.map((sale) => sale.saleNumber)).toEqual(
+      dataset.sales.map((_sale, index) => index + 1),
+    );
+    for (let i = 1; i < chronological.length; i += 1) {
+      expect(chronological[i].createdAt.getTime()).toBeGreaterThanOrEqual(
+        chronological[i - 1].createdAt.getTime(),
+      );
+    }
+  });
+
   it('simulates exactly 15 members with a current active membership', () => {
     const activeCustomerIds = new Set(
       dataset.memberships

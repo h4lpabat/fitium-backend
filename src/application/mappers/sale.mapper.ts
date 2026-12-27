@@ -21,6 +21,7 @@ export class SaleMapper {
 
     return {
       id: sale.id as string,
+      saleNumber: sale.saleNumber as number,
       cashRegisterId: sale.cashRegisterId,
       customerId: sale.customerId,
       paymentType: sale.paymentType,
@@ -52,6 +53,7 @@ export class SaleMapper {
 
     return {
       id: sale.id as string,
+      saleNumber: sale.saleNumber as number,
       cashRegisterId: sale.cashRegisterId,
       userId: sale.userId,
       customerId: sale.customerId,
@@ -73,6 +75,7 @@ export class SaleMapper {
 
     return {
       id: sale.id as string,
+      saleNumber: sale.saleNumber as number,
       createdAt: sale.createdAt as Date,
       paymentType: sale.paymentType,
       total: sale.total,

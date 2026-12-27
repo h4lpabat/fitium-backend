@@ -9,3 +9,8 @@ export interface PaymentOutput {
   method: PaymentMethodEnum;
   createdAt: Date | null;
 }
+
+/** Payment of a list, with the consecutive number of its sale. */
+export interface PaymentListItemOutput extends PaymentOutput {
+  saleNumber: number;
+}

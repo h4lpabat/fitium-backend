@@ -95,6 +95,7 @@ export async function findSaleReplay(
 
   return {
     id: saleId,
+    saleNumber: sale.saleNumber as number,
     cashRegisterId: sale.cashRegisterId,
     customerId: sale.customerId,
     paymentType: sale.paymentType,

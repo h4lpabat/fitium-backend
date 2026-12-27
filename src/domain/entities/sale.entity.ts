@@ -67,6 +67,7 @@ export class Sale {
 
   private constructor(
     private readonly _id: string | null,
+    private readonly _saleNumber: number | null,
     private readonly _cashRegisterId: string,
     private readonly _userId: string,
     private readonly _customerId: string | null,
@@ -475,6 +476,7 @@ export class Sale {
     return Result.ok(
       new Sale(
         null,
+        null,
         cashRegisterIdResult.getValue(),
         userIdResult.getValue(),
         customerIdResult.getValue(),
@@ -494,6 +496,7 @@ export class Sale {
   /** Frontera de confianza: reconstruye sin revalidar. */
   static fromPersistence(props: {
     id: string;
+    saleNumber: number;
     cashRegisterId: string;
     userId: string;
     customerId: string | null;
@@ -509,6 +512,7 @@ export class Sale {
   }): Sale {
     return new Sale(
       props.id,
+      props.saleNumber,
       props.cashRegisterId,
       props.userId,
       props.customerId,
@@ -703,6 +707,7 @@ export class Sale {
   ): Sale {
     return new Sale(
       props.id !== undefined ? props.id : this._id,
+      this._saleNumber,
       props.cashRegisterId !== undefined
         ? props.cashRegisterId
         : this._cashRegisterId,
@@ -729,6 +734,11 @@ export class Sale {
   // ==========================================================================
   // Getters (solo lectura; las fechas se devuelven como copia)
   // ==========================================================================
+
+  /** Consecutive number given when the sale is stored; `null` until then. */
+  get saleNumber(): number | null {
+    return this._saleNumber;
+  }
 
   get id(): string | null {
     return this._id;

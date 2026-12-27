@@ -18,6 +18,7 @@ describe('PrismaSaleRepository.register', () => {
   it('crea cabecera, detalle y pagos en un único create anidado y mapea el status', async () => {
     const create = jest.fn(async ({ data }) => ({
       id: SALE_ID,
+      saleNumber: data.saleNumber,
       cashRegisterId: data.cashRegisterId,
       userId: data.userId,
       customerId: data.customerId,
@@ -33,6 +34,7 @@ describe('PrismaSaleRepository.register', () => {
     }));
     const repository = new PrismaSaleRepository({
       sale: { create },
+      $queryRaw: jest.fn(async () => [{ last_number: 46 }]),
     } as unknown as PrismaService);
 
     const sale = Sale.create({
@@ -91,6 +93,9 @@ describe('PrismaSaleRepository.register', () => {
       ],
     });
 
+    expect(data.saleNumber).toBe(46);
+    expect(result.getValue().saleNumber).toBe(46);
+
     // I-03: el status sale del mapa de estados, no del de tipo de pago.
     const saved = result.getValue();
     expect(saved.status).toBe(SaleStatusEnum.PENDING);
@@ -104,6 +109,7 @@ describe('PrismaSaleRepository: líneas de plan y filtros', () => {
   function saleRecord(data: Record<string, unknown> = {}) {
     return {
       id: SALE_ID,
+      saleNumber: 45,
       cashRegisterId: CASH_ID,
       userId: USER_ID,
       customerId: CUSTOMER_ID,
@@ -126,6 +132,7 @@ describe('PrismaSaleRepository: líneas de plan y filtros', () => {
     );
     const repository = new PrismaSaleRepository({
       sale: { create },
+      $queryRaw: jest.fn(async () => [{ last_number: 46 }]),
     } as unknown as PrismaService);
     const sale = Sale.create({
       cashRegisterId: CASH_ID,
@@ -268,6 +275,7 @@ describe('PrismaSaleRepository.update', () => {
 
     const persisted = Sale.fromPersistence({
       id: SALE_ID,
+      saleNumber: 45,
       cashRegisterId: CASH_ID,
       userId: USER_ID,
       customerId: CUSTOMER_ID,
@@ -313,6 +321,7 @@ describe('PrismaSaleRepository: idempotency key', () => {
   function saleRecord(data: Record<string, unknown> = {}) {
     return {
       id: SALE_ID,
+      saleNumber: 45,
       cashRegisterId: CASH_ID,
       userId: USER_ID,
       customerId: null,
@@ -349,6 +358,7 @@ describe('PrismaSaleRepository: idempotency key', () => {
     >(async () => saleRecord());
     const repository = new PrismaSaleRepository({
       sale: { create },
+      $queryRaw: jest.fn(async () => [{ last_number: 46 }]),
     } as unknown as PrismaService);
 
     await repository.register(cashSale(), [], [], KEY);
@@ -363,6 +373,7 @@ describe('PrismaSaleRepository: idempotency key', () => {
     >(async () => saleRecord({ idempotencyKey: null }));
     const repository = new PrismaSaleRepository({
       sale: { create },
+      $queryRaw: jest.fn(async () => [{ last_number: 46 }]),
     } as unknown as PrismaService);
 
     await repository.register(cashSale(), [], []);
@@ -383,6 +394,7 @@ describe('PrismaSaleRepository: idempotency key', () => {
     });
     const repository = new PrismaSaleRepository({
       sale: { create },
+      $queryRaw: jest.fn(async () => [{ last_number: 46 }]),
     } as unknown as PrismaService);
 
     const result = await repository.register(cashSale(), [], [], KEY);
@@ -429,5 +441,103 @@ describe('PrismaSaleRepository: idempotency key', () => {
     expect(result.isFailure()).toBe(true);
     expect(result.getError().code).toBe('VALIDATION');
     expect(findUnique).not.toHaveBeenCalled();
+  });
+});
+
+describe('PrismaSaleRepository: sale numbers', () => {
+  function newSale(): Sale {
+    return Sale.create({
+      cashRegisterId: CASH_ID,
+      userId: USER_ID,
+      paymentType: PaymentTypeEnum.CASH,
+      total: 10_000,
+    }).getValue();
+  }
+
+  it('register takes the next number from the counter in one atomic UPDATE', async () => {
+    const queryRaw = jest.fn<
+      Promise<Array<{ last_number: number }>>,
+      [TemplateStringsArray]
+    >(async () => [{ last_number: 1 }]);
+    const create = jest.fn(async () => Promise.reject(new Error('stop')));
+    const repository = new PrismaSaleRepository({
+      sale: { create },
+      $queryRaw: queryRaw,
+    } as unknown as PrismaService);
+
+    await repository.register(newSale(), [], []);
+
+    const statement = queryRaw.mock.calls[0][0].join(' ').replace(/\s+/g, ' ');
+    expect(statement).toContain('UPDATE "sale_number_counter"');
+    expect(statement).toContain('"last_number" + 1');
+    expect(statement).toContain('RETURNING "last_number"');
+    expect(create).toHaveBeenCalledWith({
+      data: expect.objectContaining({ saleNumber: 1 }),
+    });
+  });
+
+  it('register fails without inserting the sale when the counter is missing', async () => {
+    const create = jest.fn();
+    const repository = new PrismaSaleRepository({
+      sale: { create },
+      $queryRaw: jest.fn(async () => []),
+    } as unknown as PrismaService);
+
+    const result = await repository.register(newSale(), [], []);
+
+    expect(result.isFailure()).toBe(true);
+    expect(create).not.toHaveBeenCalled();
+  });
+
+  it('register reports a transaction timeout as retryable while waiting for its number', async () => {
+    // Prisma 7 throws P2028 as a plain error class, not KnownRequestError.
+    const timeout = Object.assign(new Error('Transaction already closed'), {
+      name: 'TransactionManagerError',
+      code: 'P2028',
+    });
+    const repository = new PrismaSaleRepository({
+      sale: { create: jest.fn() },
+      $queryRaw: jest.fn(async () => Promise.reject(timeout)),
+    } as unknown as PrismaService);
+
+    const result = await repository.register(newSale(), [], []);
+
+    expect(result.getError().code).toBe('UNAVAILABLE');
+  });
+
+  it('findPage filters by sale number', async () => {
+    const count = jest.fn(async () => 0);
+    const repository = new PrismaSaleRepository({
+      sale: { count, findMany: jest.fn(async () => []) },
+    } as unknown as PrismaService);
+
+    await repository.findPage({ saleNumber: 45 }, { page: 1, pageSize: 1 });
+
+    expect(count).toHaveBeenCalledWith({ where: { saleNumber: 45 } });
+  });
+
+  it('findSaleNumbers asks once per distinct sale and maps id -> number', async () => {
+    const findMany = jest.fn(async () => [{ id: SALE_ID, saleNumber: 45 }]);
+    const repository = new PrismaSaleRepository({
+      sale: { findMany },
+    } as unknown as PrismaService);
+
+    const result = await repository.findSaleNumbers([SALE_ID, SALE_ID]);
+
+    expect(findMany).toHaveBeenCalledWith({
+      where: { id: { in: [SALE_ID] } },
+      select: { id: true, saleNumber: true },
+    });
+    expect(result.getValue().get(SALE_ID)).toBe(45);
+  });
+
+  it('findSaleNumbers does not query for an empty list', async () => {
+    const findMany = jest.fn();
+    const repository = new PrismaSaleRepository({
+      sale: { findMany },
+    } as unknown as PrismaService);
+
+    expect((await repository.findSaleNumbers([])).getValue().size).toBe(0);
+    expect(findMany).not.toHaveBeenCalled();
   });
 });

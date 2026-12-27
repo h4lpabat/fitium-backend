@@ -80,6 +80,7 @@ function cloneDb(db: Db): Db {
 function toSale(row: SaleRow): Sale {
   return Sale.fromPersistence({
     id: row.id,
+    saleNumber: 45,
     cashRegisterId: CASH_ID,
     userId: USER_ID,
     customerId: CUSTOMER_ID,

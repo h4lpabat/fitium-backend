@@ -214,8 +214,19 @@ model CashRegister {
   @@map("cash_registers")
 }
 
+// Last number given to a sale. A single row (CHECK id = 1 in the migration):
+// registering a sale locks and increments it, so numbers have no gaps.
+model SaleNumberCounter {
+  id         Int @id @default(1)
+  lastNumber Int @map("last_number")
+
+  @@map("sale_number_counter")
+}
+
 model Sale {
   id                 String      @id @default(uuid()) @db.Uuid
+  // Consecutive number shown to people (V-000045); never changes.
+  saleNumber         Int         @unique @map("sale_number")
   cashRegisterId     String      @map("cash_register_id") @db.Uuid
   userId             String      @map("user_id") @db.Uuid
   customerId         String?     @map("customer_id") @db.Uuid

@@ -63,6 +63,7 @@ function makeSale(
 ): Sale {
   return Sale.fromPersistence({
     id: SALE_ID,
+    saleNumber: 45,
     cashRegisterId: SALE_CASH_ID,
     userId: SELLER_ID,
     customerId: CUSTOMER_ID,

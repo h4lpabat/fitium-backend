@@ -59,6 +59,13 @@ describe('FindAllSalesSchema', () => {
     }
   });
 
+  it('saleNumber: converts the query text to a positive integer', () => {
+    expect(FindAllSalesSchema.parse({ saleNumber: '45' }).saleNumber).toBe(45);
+    for (const saleNumber of ['', '0', '-1', '1.5', 'V-45', '1e3', '2147483648']) {
+      expect(FindAllSalesSchema.safeParse({ saleNumber }).success).toBe(false);
+    }
+  });
+
   it('rechaza UUID, estado, tipo o rango inválidos', () => {
     for (const query of [
       { customerId: 'x' },

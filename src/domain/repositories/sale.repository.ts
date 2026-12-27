@@ -13,6 +13,8 @@ export interface SaleFilters {
   customerId?: string;
   type?: PaymentTypeEnum;
   status?: SaleStatusEnum;
+  /** Consecutive number: matches at most one sale. */
+  saleNumber?: number;
   startDate?: Date;
   endDate?: Date;
 }
@@ -73,6 +75,14 @@ export interface SaleRepository {
   findByIdempotencyKey(
     idempotencyKey: string,
   ): Promise<Result<Sale | null, RepositoryError>>;
+
+  /**
+   * Consecutive number of each sale, by sale id. Unknown ids are left out of
+   * the map.
+   */
+  findSaleNumbers(
+    saleIds: string[],
+  ): Promise<Result<Map<string, number>, RepositoryError>>;
 
   update(sale: Sale): Promise<Result<Sale, RepositoryError>>;
   findById(saleId: string): Promise<Result<Sale | null, RepositoryError>>;

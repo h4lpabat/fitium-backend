@@ -152,6 +152,7 @@ function makeRepos(holder: { db: Db }) {
         ) => {
           const saved = Sale.fromPersistence({
             id: SALE_ID,
+            saleNumber: 45,
             cashRegisterId: sale.cashRegisterId,
             userId: sale.userId,
             customerId: sale.customerId,

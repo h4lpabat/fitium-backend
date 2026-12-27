@@ -76,6 +76,7 @@ export interface CashRegisterRow {
 
 export interface SaleRow {
   id: string;
+  saleNumber: number;
   cashRegisterId: string;
   userId: string;
   customerId: string | null;
@@ -258,6 +259,7 @@ class ColombianGymDatasetBuilder {
     this.createCatalog();
     this.createCustomersAndMemberships();
     this.createCounterSales();
+    this.numberSales();
     this.closeCashRegisters();
     return this.dataset;
   }
@@ -880,6 +882,18 @@ class ColombianGymDatasetBuilder {
   // Sales and payments
   // --------------------------------------------------------------------------
 
+  /** Sales are not generated in time order: number them at the end. */
+  private numberSales(): void {
+    [...this.dataset.sales]
+      .sort(
+        (first, second) =>
+          first.createdAt.getTime() - second.createdAt.getTime(),
+      )
+      .forEach((sale, index) => {
+        sale.saleNumber = index + 1;
+      });
+  }
+
   private createSale(params: {
     customerId: string | null;
     daysAgo: number;
@@ -893,6 +907,8 @@ class ColombianGymDatasetBuilder {
     );
     const sale: SaleRow = {
       id: this.random.uuid(),
+      // Given by `numberSales` once every sale exists.
+      saleNumber: 0,
       cashRegisterId: this.registerOf(params.daysAgo).id,
       userId: this.adminUserId,
       customerId: params.customerId,

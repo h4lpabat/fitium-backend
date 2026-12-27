@@ -47,10 +47,12 @@ export class PrismaSaleRepository implements SaleRepository {
     let record: PrismaSale;
 
     try {
+      const saleNumber = await this.takeNextSaleNumber();
       // Cabecera + detalle + pagos en un único create anidado: Prisma emite
       // los INSERT dentro de la transacción activa (la de la venta).
       record = await this.prismaService.sale.create({
         data: {
+          saleNumber,
           cashRegisterId: sale.cashRegisterId,
           userId: sale.userId,
           customerId: sale.customerId,
@@ -90,6 +92,52 @@ export class PrismaSaleRepository implements SaleRepository {
     }
 
     return this.toDomainResult(record, 'create');
+  }
+
+  /**
+   * Next consecutive number. The UPDATE locks the counter row until the
+   * sale's transaction ends: simultaneous sales wait their turn, and a
+   * rollback gives the number back. Must run inside the sale's transaction.
+   */
+  private async takeNextSaleNumber(): Promise<number> {
+    const rows = await this.prismaService.$queryRaw<
+      Array<{ last_number: number }>
+    >`
+      UPDATE "sale_number_counter"
+      SET "last_number" = "last_number" + 1
+      WHERE "id" = 1
+      RETURNING "last_number"`;
+
+    if (rows.length === 0) {
+      throw new Error('The sale number counter row is missing');
+    }
+
+    return Number(rows[0].last_number);
+  }
+
+  async findSaleNumbers(
+    saleIds: string[],
+  ): Promise<Result<Map<string, number>, RepositoryError>> {
+    const distinctIds = [...new Set(saleIds)];
+    if (distinctIds.length === 0) {
+      return Result.ok(new Map());
+    }
+
+    try {
+      const records = await this.prismaService.sale.findMany({
+        where: { id: { in: distinctIds } },
+        select: { id: true, saleNumber: true },
+      });
+
+      return Result.ok(
+        new Map(records.map((record) => [record.id, record.saleNumber])),
+      );
+    } catch (error) {
+      return this.failure(error, 'Error obteniendo los números de venta', {
+        entity: SALE_ENTITY,
+        operation: 'read',
+      });
+    }
   }
 
   async update(sale: DomainSale): Promise<Result<DomainSale, RepositoryError>> {
@@ -322,6 +370,10 @@ export class PrismaSaleRepository implements SaleRepository {
       where.customerId = customerIdResult.getValue();
     }
 
+    if (filters.saleNumber !== undefined) {
+      where.saleNumber = filters.saleNumber;
+    }
+
     if (filters.type !== undefined) {
       where.paymentType = filters.type;
     }
@@ -406,6 +458,7 @@ export class PrismaSaleRepository implements SaleRepository {
   private toDomain(sale: PrismaSale): DomainSale {
     return DomainSale.fromPersistence({
       id: sale.id,
+      saleNumber: sale.saleNumber,
       cashRegisterId: sale.cashRegisterId,
       userId: sale.userId,
       customerId: sale.customerId,

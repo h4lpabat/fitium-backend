@@ -99,6 +99,7 @@ function persistSale(
 ): Sale {
   return Sale.fromPersistence({
     id,
+    saleNumber: 45,
     cashRegisterId: sale.cashRegisterId,
     userId: sale.userId,
     customerId: sale.customerId,
@@ -322,6 +323,7 @@ describe('Sale creation with Idempotency-Key', () => {
 
     expect(replay.isSuccess()).toBe(true);
     expect(replay.getValue()).toEqual(first.getValue());
+    expect(replay.getValue().saleNumber).toBe(45);
     expect(writeCalls(repos)).toEqual(before);
     expect(holder.db.stock).toEqual(stockBefore);
     expect(holder.db.sales).toHaveLength(1);

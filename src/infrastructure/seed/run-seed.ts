@@ -221,6 +221,12 @@ async function insertDataset(
   await tx.customer.createMany({ data: dataset.customers });
   await tx.cashRegister.createMany({ data: dataset.cashRegisters });
   await tx.sale.createMany({ data: dataset.sales });
+  // The next real sale continues after the test ones.
+  await tx.saleNumberCounter.upsert({
+    where: { id: 1 },
+    create: { id: 1, lastNumber: dataset.sales.length },
+    update: { lastNumber: dataset.sales.length },
+  });
   await tx.saleDetail.createMany({ data: dataset.saleDetails });
   await tx.membership.createMany({ data: dataset.memberships });
   await tx.payment.createMany({ data: dataset.payments });
