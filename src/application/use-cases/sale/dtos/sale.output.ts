@@ -26,6 +26,12 @@ export interface SaleOutput {
 
 /** Venta completa: cabecera + líneas + pagos + membresías creadas. */
 export interface SaleDetailOutput extends SaleOutput {
+  /** Consecutive number of the register the sale was made in. */
+  cashRegisterNumber: number;
+  /** Name of who made the sale. */
+  userName: string;
+  /** Name of who cancelled it; `null` if it is not cancelled. */
+  cancelledByName: string | null;
   items: SaleItemOutput[];
   payments: PaymentOutput[];
   memberships: MembershipOutput[];

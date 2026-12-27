@@ -33,6 +33,7 @@ export class CashRegister {
 
   private constructor(
     private readonly _id: string | null,
+    private readonly _registerNumber: number | null,
     private readonly _openedById: string,
     private readonly _closedById: string | null,
     private readonly _openedAt: Date | null,
@@ -148,6 +149,7 @@ export class CashRegister {
     return Result.ok(
       new CashRegister(
         null,
+        null,
         openedByIdResult.getValue(),
         null,
         new Date(),
@@ -165,6 +167,7 @@ export class CashRegister {
   /** Frontera de confianza: reconstruye sin revalidar. */
   static fromPersistence(props: {
     id: string;
+    registerNumber: number;
     openedById: string;
     closedById: string | null;
     openedAt: Date;
@@ -178,6 +181,7 @@ export class CashRegister {
   }): CashRegister {
     return new CashRegister(
       props.id,
+      props.registerNumber,
       props.openedById,
       props.closedById,
       props.openedAt,
@@ -364,6 +368,7 @@ export class CashRegister {
   ): CashRegister {
     return new CashRegister(
       props.id !== undefined ? props.id : this._id,
+      this._registerNumber,
       props.openedById !== undefined ? props.openedById : this._openedById,
       props.closedById !== undefined ? props.closedById : this._closedById,
       props.openedAt !== undefined ? props.openedAt : this._openedAt,
@@ -386,6 +391,11 @@ export class CashRegister {
   // ==========================================================================
   // Getters (solo lectura)
   // ==========================================================================
+
+  /** Consecutive number given when the register is stored; `null` until then. */
+  get registerNumber(): number | null {
+    return this._registerNumber;
+  }
 
   get id(): string | null {
     return this._id;

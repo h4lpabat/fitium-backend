@@ -195,6 +195,8 @@ model Membership {
 
 model CashRegister {
   id             String             @id @default(uuid()) @db.Uuid
+  // Consecutive number shown to people (C-0012); never changes.
+  registerNumber Int                @unique @map("register_number")
   openedById     String             @map("opened_by_id") @db.Uuid
   closedById     String?            @map("closed_by_id") @db.Uuid
   openedAt       DateTime           @default(now()) @map("opened_at")

@@ -3,6 +3,8 @@ import { CashRegisterStatusEnum } from 'src/domain/entities/cash-register.entity
 /** Resumen de caja (todos los montos en COP enteros). */
 export interface CashRegisterSummaryOutput {
   id: string;
+  /** Consecutive number of the register (1, 2, 3...). */
+  registerNumber: number;
   status: CashRegisterStatusEnum;
   openedAt: Date;
   closedAt: Date | null;

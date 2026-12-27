@@ -54,6 +54,16 @@ describe('buildColombianGymDataset', () => {
     }
   });
 
+  it('numbers the cash registers from 1 without gaps, in opening order', () => {
+    const byOpening = [...dataset.cashRegisters].sort(
+      (first, second) => first.openedAt.getTime() - second.openedAt.getTime(),
+    );
+
+    expect(byOpening.map((register) => register.registerNumber)).toEqual(
+      byOpening.map((_register, index) => index + 1),
+    );
+  });
+
   it('simulates exactly 15 members with a current active membership', () => {
     const activeCustomerIds = new Set(
       dataset.memberships

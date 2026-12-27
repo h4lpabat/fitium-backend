@@ -63,6 +63,7 @@ export class GetCashRegisterSummaryUseCase {
 
     return Result.ok({
       id: cashRegister.id as string,
+      registerNumber: cashRegister.registerNumber as number,
       status: cashRegister.status,
       openedAt: cashRegister.openedAt,
       closedAt: cashRegister.closedAt,

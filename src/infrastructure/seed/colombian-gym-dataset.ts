@@ -62,6 +62,7 @@ export interface CustomerRow {
 
 export interface CashRegisterRow {
   id: string;
+  registerNumber: number;
   openedById: string;
   closedById: string | null;
   openedAt: Date;
@@ -347,6 +348,8 @@ class ColombianGymDatasetBuilder {
   ): void {
     const register: CashRegisterRow = {
       id: this.random.uuid(),
+      // Registers are added from the oldest to today's.
+      registerNumber: this.dataset.cashRegisters.length + 1,
       openedById: this.adminUserId,
       closedById: closedAt === null ? null : this.adminUserId,
       openedAt,

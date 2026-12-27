@@ -16,6 +16,7 @@ const CASH_ID = '55555555-5555-4555-8555-555555555555';
 function entity(closed: boolean): CashRegister {
   return CashRegister.fromPersistence({
     id: CASH_ID,
+    registerNumber: 12,
     openedById: '22222222-2222-4222-8222-222222222222',
     closedById: closed ? '88888888-8888-4888-8888-888888888888' : null,
     openedAt: new Date('2026-11-13T08:00:00Z'),
@@ -65,6 +66,7 @@ describe('GetCashRegisterSummaryUseCase', () => {
     expect(repo.getSummaryTotals).toHaveBeenCalledWith(CASH_ID);
     expect(result.getValue()).toMatchObject({
       id: CASH_ID,
+      registerNumber: 12,
       status: CashRegisterStatusEnum.OPEN,
       initialAmount: 100_000,
       paymentsByMethod: { CASH: 120_000, CARD: 30_000, TRANSFER: 50_000 },

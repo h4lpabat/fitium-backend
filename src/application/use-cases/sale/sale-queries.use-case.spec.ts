@@ -3,6 +3,10 @@ import {
   UnitOfWork,
   UnitOfWorkRepositories,
 } from 'src/application/shared/unit-of-work';
+import {
+  CashRegister,
+  CashRegisterStatusEnum,
+} from 'src/domain/entities/cash-register.entity';
 import { Membership } from 'src/domain/entities/membership.entity';
 import { Payment } from 'src/domain/entities/payment.entity';
 import { SaleItem } from 'src/domain/entities/sale-item.entity';
@@ -12,6 +16,7 @@ import {
   Sale,
   SaleStatusEnum,
 } from 'src/domain/entities/sale.entity';
+import { User } from 'src/domain/entities/user.entity';
 import { MembershipStatusEnum } from 'src/domain/enums/membership-status.enum';
 import { RepositoryError } from 'src/domain/errors/repository.error';
 import { Result } from 'src/shared/result';
@@ -31,7 +36,7 @@ const NOW = new Date('2026-11-14T15:00:00.000Z');
 
 const ok = <T>(value: T) => Result.ok<T, RepositoryError>(value);
 
-function makeSale(): Sale {
+function makeSale(cancelledById: string | null = null): Sale {
   return Sale.fromPersistence({
     id: SALE_ID,
     saleNumber: 45,
@@ -45,10 +50,16 @@ function makeSale(): Sale {
     createdAt: NOW,
     updatedAt: NOW,
     cancelledAt: null,
-    cancelledById: null,
+    cancelledById,
     cancellationReason: null,
   });
 }
+
+const CANCELLER_ID = '88888888-8888-4888-8888-888888888888';
+const USER_NAMES = new Map([
+  [USER_ID, 'Ana Pérez'],
+  [CANCELLER_ID, 'Luis Gómez'],
+]);
 
 class FakeUnitOfWork extends UnitOfWork {
   constructor(private readonly repos: UnitOfWorkRepositories) {
@@ -68,6 +79,32 @@ class FakeUnitOfWork extends UnitOfWork {
 
 function setup() {
   const repos = {
+    userRepository: {
+      findById: jest.fn(async (id: string) => {
+        const name = USER_NAMES.get(id);
+        return ok(name === undefined ? null : ({ id, name } as User));
+      }),
+    },
+    cashRegisterRepository: {
+      findById: jest.fn(async () =>
+        ok<CashRegister | null>(
+          CashRegister.fromPersistence({
+            id: CASH_ID,
+            registerNumber: 12,
+            openedById: USER_ID,
+            closedById: null,
+            openedAt: NOW,
+            closedAt: null,
+            initialAmount: 0,
+            expectedAmount: null,
+            countedAmount: null,
+            status: CashRegisterStatusEnum.OPEN,
+            createdAt: NOW,
+            updatedAt: NOW,
+          }),
+        ),
+      ),
+    },
     saleRepository: {
       findPage: jest.fn(async () => ok({ items: [makeSale()], total: 7 })),
       findById: jest.fn(async (id: string) =>
@@ -238,6 +275,9 @@ describe('FindByIdSaleUseCase', () => {
     expect(out.id).toBe(SALE_ID);
     expect(out.saleNumber).toBe(45);
     expect(out.userId).toBe(USER_ID);
+    expect(out.userName).toBe('Ana Pérez');
+    expect(out.cancelledByName).toBeNull();
+    expect(out.cashRegisterNumber).toBe(12);
     expect(out.items).toEqual([
       expect.objectContaining({ planId: PLAN_ID, productId: null }),
     ]);
@@ -254,6 +294,27 @@ describe('FindByIdSaleUseCase', () => {
     expect(repos.membershipRepository.findAll).toHaveBeenCalledWith({
       saleId: SALE_ID,
     });
+  });
+
+  it('names who cancelled the sale, even if it is not who sold it', async () => {
+    const { findById, repos } = setup();
+    repos.saleRepository.findById.mockResolvedValueOnce(
+      ok(makeSale(CANCELLER_ID)),
+    );
+
+    const out = (await findById.execute(SALE_ID)).getValue();
+
+    expect(out.userName).toBe('Ana Pérez');
+    expect(out.cancelledByName).toBe('Luis Gómez');
+  });
+
+  it('fails instead of answering without the register number when it is missing', async () => {
+    const { findById, repos } = setup();
+    repos.cashRegisterRepository.findById.mockResolvedValueOnce(ok(null));
+
+    const result = await findById.execute(SALE_ID);
+
+    expect(result.getError().kind).toBe('INTERNAL');
   });
 
   it('venta inexistente -> NOT_FOUND SALE_NOT_FOUND', async () => {

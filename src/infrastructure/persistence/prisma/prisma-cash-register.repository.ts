@@ -42,8 +42,15 @@ export class PrismaCashRegisterRepository implements CashRegisterRepository {
     let record: PrismaCashRegister;
 
     try {
+      // Two simultaneous openings may read the same number: the unique indexes
+      // (single open register, register number) reject one with P2002.
+      const { _max: last } = await this._prismaService.cashRegister.aggregate({
+        _max: { registerNumber: true },
+      });
+
       record = await this._prismaService.cashRegister.create({
         data: {
+          registerNumber: (last.registerNumber ?? 0) + 1,
           openedById: cashRegister.openedById,
           initialAmount: cashRegister.initialAmount,
         },
@@ -493,6 +500,7 @@ export class PrismaCashRegisterRepository implements CashRegisterRepository {
   private toDomain(cashRegister: PrismaCashRegister): DomainCashRegister {
     return DomainCashRegister.fromPersistence({
       id: cashRegister.id,
+      registerNumber: cashRegister.registerNumber,
       openedById: cashRegister.openedById,
       closedById: cashRegister.closedById,
       openedAt: cashRegister.openedAt,

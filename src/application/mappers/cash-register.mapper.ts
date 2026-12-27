@@ -11,6 +11,7 @@ export class CashRegisterMapper {
 
     return {
       id: cashRegister.id as string,
+      registerNumber: cashRegister.registerNumber as number,
       initialAmount: cashRegister.initialAmount,
       openedAt: cashRegister.openedAt,
       status: cashRegister.status,
@@ -40,6 +41,7 @@ export class CashRegisterMapper {
 
     return {
       id: cashRegister.id as string,
+      registerNumber: cashRegister.registerNumber as number,
       initialAmount: cashRegister.initialAmount,
       expectedAmount: cashRegister.expectedAmount,
       openedAt: cashRegister.openedAt,

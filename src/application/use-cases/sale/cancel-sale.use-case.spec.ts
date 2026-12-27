@@ -195,12 +195,17 @@ function makeRepos(holder: { db: Db; failMovementAt?: number }) {
       findById: jest.fn(async () =>
         ok(
           holder.db.userExists
-            ? ({ id: CANCELLER_ID, isActive: holder.db.userActive } as never)
+            ? ({
+                id: CANCELLER_ID,
+                name: 'Ana Pérez',
+                isActive: holder.db.userActive,
+              } as never)
             : null,
         ),
       ),
     },
     cashRegisterRepository: {
+      findById: jest.fn(async () => ok({ registerNumber: 12 } as never)),
       lockOpenForSale: jest.fn(async (id: string) =>
         ok(holder.db.registerOpen && id === SALE_CASH_ID),
       ),

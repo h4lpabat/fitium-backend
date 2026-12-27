@@ -11,6 +11,7 @@ const CASH_ID = '55555555-5555-4555-8555-555555555555';
 function openRecord() {
   return {
     id: CASH_ID,
+    registerNumber: 12,
     openedById: USER_ID,
     closedById: null,
     openedAt: new Date(),
@@ -26,7 +27,13 @@ function openRecord() {
 
 /** Repositorio Prisma real sobre un cliente simulado (pasa por el mapper). */
 function setup() {
-  const delegate = { findFirst: jest.fn(), create: jest.fn() };
+  const delegate = {
+    findFirst: jest.fn(),
+    create: jest.fn(),
+    aggregate: jest.fn<Promise<{ _max: { registerNumber: number | null } }>, []>(
+      async () => ({ _max: { registerNumber: 11 } }),
+    ),
+  };
   const repository = new PrismaCashRegisterRepository({
     cashRegister: delegate,
   } as unknown as PrismaService);
@@ -50,6 +57,25 @@ describe('OpenCashRegisterUseCase', () => {
 
     expect(result.isSuccess()).toBe(true);
     expect(result.getValue().id).toBe(CASH_ID);
+    expect(result.getValue().registerNumber).toBe(12);
+  });
+
+  it.each([
+    ['the next number after the last register', 11, 12],
+    ['number 1 for the first register', null, 1],
+  ])('gives %s', async (_case, lastNumber, expectedNumber) => {
+    const { delegate, useCase } = setup();
+    delegate.findFirst.mockResolvedValue(null);
+    delegate.aggregate.mockResolvedValue({
+      _max: { registerNumber: lastNumber },
+    });
+    delegate.create.mockResolvedValue(openRecord());
+
+    await useCase.execute(USER_ID, { initialAmount: 50_000 });
+
+    expect(delegate.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({ registerNumber: expectedNumber }),
+    });
   });
 
   it('pre-chequeo: ya hay una abierta -> 409 CASH_REGISTER_ALREADY_OPEN', async () => {

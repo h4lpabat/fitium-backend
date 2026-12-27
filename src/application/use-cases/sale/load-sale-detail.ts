@@ -6,6 +6,7 @@ import { SaleMapper } from 'src/application/mappers/sale.mapper';
 import { UnitOfWorkRepositories } from 'src/application/shared/unit-of-work';
 import { SaleItem } from 'src/domain/entities/sale-item.entity';
 import { Sale } from 'src/domain/entities/sale.entity';
+import { UserRepository } from 'src/domain/repositories/user.repository';
 import { SaleDetailOutput } from './dtos/sale.output';
 
 /**
@@ -20,9 +21,15 @@ export async function loadSaleDetail(
     saleItemRepository,
     paymentRepository,
     membershipRepository,
+    cashRegisterRepository,
+    userRepository,
   }: Pick<
     UnitOfWorkRepositories,
-    'saleItemRepository' | 'paymentRepository' | 'membershipRepository'
+    | 'saleItemRepository'
+    | 'paymentRepository'
+    | 'membershipRepository'
+    | 'cashRegisterRepository'
+    | 'userRepository'
   >,
   sale: Sale,
   today: Date,
@@ -49,8 +56,29 @@ export async function loadSaleDetail(
     throw fromRepositoryError(membershipsResult.getError());
   }
 
+  const registerResult = await cashRegisterRepository.findById(
+    sale.cashRegisterId,
+  );
+  if (registerResult.isFailure()) {
+    throw fromRepositoryError(registerResult.getError());
+  }
+  const cashRegister = registerResult.getValue();
+  if (cashRegister === null) {
+    // The foreign key guarantees the register: this is corrupted data.
+    throw new Error(`Sale ${saleId} points to a missing cash register`);
+  }
+
+  const userName = await findUserName(userRepository, sale.userId);
+  const cancelledByName =
+    sale.cancelledById === null
+      ? null
+      : await findUserName(userRepository, sale.cancelledById);
+
   return {
     ...SaleMapper.toSummaryDTO(sale),
+    cashRegisterNumber: cashRegister.registerNumber as number,
+    userName,
+    cancelledByName,
     items: lines.map((item) => SaleItemMapper.toResponseDTO(item)),
     payments: paymentsResult
       .getValue()
@@ -59,4 +87,21 @@ export async function loadSaleDetail(
       .getValue()
       .map((membership) => MembershipMapper.toResponseDTO(membership, today)),
   };
+}
+
+async function findUserName(
+  userRepository: UserRepository,
+  userId: string,
+): Promise<string> {
+  const userResult = await userRepository.findById(userId);
+  if (userResult.isFailure()) {
+    throw fromRepositoryError(userResult.getError());
+  }
+  const user = userResult.getValue();
+  if (user === null) {
+    // The foreign key guarantees the user: this is corrupted data.
+    throw new Error(`User ${userId} of a sale is missing`);
+  }
+
+  return user.name;
 }

@@ -29,6 +29,7 @@ interface Row {
 function toEntity(row: Row): CashRegister {
   return CashRegister.fromPersistence({
     id: CASH_ID,
+    registerNumber: 12,
     openedById: OPENER_ID,
     closedById: row.closedById,
     openedAt: new Date('2026-11-13T08:00:00Z'),
