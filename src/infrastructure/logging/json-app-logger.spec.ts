@@ -319,7 +319,7 @@ describe('JsonAppLogger', () => {
       'sessionVersion',
       'cashPaymentsTotal',
       'loginFingerprint',
-      'replacedActiveSession',
+      'sessionId',
     ])('no redacta la clave inocua %s', (key) => {
       const { logger, parsed } = setup();
       logger.info('x', { [key]: 'visible' });

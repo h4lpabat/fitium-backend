@@ -3,30 +3,22 @@ import { ExecutionContext } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
 import { ApplicationError } from 'src/application/errors/application.error';
 import { AuthErrorCode } from 'src/application/errors/error-codes';
-import { LoginUseCase } from 'src/application/use-cases/auth/login.use-case';
 import {
   FakeTokenService,
   InMemoryUserRepository,
+  InMemoryUserSessionRepository,
   OTHER_USER_ID,
+  SESSION_ID,
   USER_ID,
   UserRow,
   makeRow,
+  makeSession,
 } from 'src/application/use-cases/auth/testing/auth-fakes-spec';
 import { RepositoryError } from 'src/domain/errors/repository.error';
-import { PasswordHasher } from 'src/domain/services/password-hasher.service';
 import { Result } from 'src/shared/result';
 import { PrismaUserRepository } from 'src/infrastructure/persistence/prisma/prisma-user.repository';
+import { PrismaUserSessionRepository } from 'src/infrastructure/persistence/prisma/prisma-user-session.repository';
 import { JwtAuthGuard } from './jwt-auth.guard';
-
-class AcceptingHasher implements PasswordHasher {
-  async hash(password: string): Promise<string> {
-    return `$2b$10$fakehashfakehashfakehash${password.length}`;
-  }
-
-  async compare(): Promise<boolean> {
-    return true;
-  }
-}
 
 function contextWithBearer(token: string): ExecutionContext {
   const request = { headers: { authorization: `Bearer ${token}` } };
@@ -37,50 +29,6 @@ function contextWithBearer(token: string): ExecutionContext {
   } as unknown as ExecutionContext;
 }
 
-describe('JwtAuthGuard (una sola sesión activa)', () => {
-  it('tras un segundo login, el access token del dispositivo anterior se rechaza', async () => {
-    const tokens = new FakeTokenService();
-    const repo = new InMemoryUserRepository(makeRow({ tokenVersion: 2 }));
-    const login = new LoginUseCase(
-      repo,
-      new AcceptingHasher(),
-      tokens,
-      new FakeAppLogger(),
-      'clave-huella-spec',
-    );
-    const reflector = {
-      getAllAndOverride: () => false,
-    } as unknown as Reflector;
-    const guard = new JwtAuthGuard(
-      tokens,
-      reflector,
-      repo as unknown as PrismaUserRepository,
-      new FakeAppLogger(),
-    );
-    const credentials = { email: 'ana@example.com', password: 'x' };
-
-    const deviceA = (await login.execute(credentials)).getValue();
-    await expect(
-      guard.canActivate(contextWithBearer(deviceA.accessToken)),
-    ).resolves.toBe(true);
-
-    const deviceB = (await login.execute(credentials)).getValue();
-
-    const rejection = await guard
-      .canActivate(contextWithBearer(deviceA.accessToken))
-      .catch((error: unknown) => error);
-    expect(rejection).toBeInstanceOf(ApplicationError);
-    expect((rejection as ApplicationError).kind).toBe('UNAUTHORIZED');
-    expect((rejection as ApplicationError).code).toBe(
-      AuthErrorCode.INVALID_TOKEN,
-    );
-
-    await expect(
-      guard.canActivate(contextWithBearer(deviceB.accessToken)),
-    ).resolves.toBe(true);
-  });
-});
-
 describe('JwtAuthGuard: auditoría (logs)', () => {
   const reflector = {
     getAllAndOverride: () => false,
@@ -89,14 +37,17 @@ describe('JwtAuthGuard: auditoría (logs)', () => {
   function setup(row: UserRow) {
     const tokens = new FakeTokenService();
     const repo = new InMemoryUserRepository(row);
+    const sessions = new InMemoryUserSessionRepository(repo);
+    sessions.seed(makeSession({ tokenVersion: 3 }));
     const logger = new FakeAppLogger();
     const guard = new JwtAuthGuard(
       tokens,
       reflector,
       repo as unknown as PrismaUserRepository,
+      sessions as unknown as PrismaUserSessionRepository,
       logger,
     );
-    return { tokens, repo, logger, guard };
+    return { tokens, repo, sessions, logger, guard };
   }
 
   /** Access token válido en firma para `sub`/versión dados. */
@@ -105,16 +56,16 @@ describe('JwtAuthGuard: auditoría (logs)', () => {
     sub = USER_ID,
     tokenVersion = 3,
   ): string {
-    return tokens.generateAccessToken({ sub, name: 'Ana Pérez', tokenVersion });
+    return tokens.generateAccessToken({
+      sub,
+      name: 'Ana Pérez',
+      tokenVersion,
+      sessionId: SESSION_ID,
+    });
   }
 
   function liveRow(overrides: Partial<UserRow> = {}): UserRow {
-    return makeRow({
-      tokenVersion: 3,
-      hashedRefreshToken: 'a'.repeat(64),
-      refreshTokenExpiresAt: new Date(Date.now() + 60_000),
-      ...overrides,
-    });
+    return makeRow({ tokenVersion: 3, ...overrides });
   }
 
   it('acceso válido → sin eventos', async () => {
@@ -202,14 +153,77 @@ describe('JwtAuthGuard: auditoría (logs)', () => {
     },
   );
 
-  it('sesión de refresh caducada con access aún vigente → 401 sin eventos (no es un rechazo de seguridad)', async () => {
-    const { tokens, logger, guard } = setup(
+  it('expired session with an access token still valid -> 401 without events (not a security rejection)', async () => {
+    const { tokens, sessions, logger, guard } = setup(liveRow());
+    sessions.seed(
+      makeSession({ tokenVersion: 3, expiresAt: new Date(Date.now() - 1000) }),
+    );
+
+    await expect(
+      guard.canActivate(contextWithBearer(accessFor(tokens))),
+    ).rejects.toMatchObject({
+      kind: 'UNAUTHORIZED',
+      code: AuthErrorCode.TOKEN_EXPIRED,
+    });
+    expect(logger.entries).toEqual([]);
+  });
+
+  it.each([
+    [
+      'closed (logout or eviction)',
+      (sessions: InMemoryUserSessionRepository) => sessions.rows.clear(),
+    ],
+    [
+      'of another user',
+      (sessions: InMemoryUserSessionRepository) =>
+        sessions.seed(makeSession({ tokenVersion: 3, userId: OTHER_USER_ID })),
+    ],
+    [
+      'of an older token version',
+      (sessions: InMemoryUserSessionRepository) =>
+        sessions.seed(makeSession({ tokenVersion: 2 })),
+    ],
+  ])(
+    'session %s -> 401 INVALID_TOKEN and warn session_revoked',
+    async (_label, arrange) => {
+      const { tokens, sessions, logger, guard } = setup(liveRow());
+      arrange(sessions);
+
+      await expect(
+        guard.canActivate(contextWithBearer(accessFor(tokens))),
+      ).rejects.toMatchObject({
+        kind: 'UNAUTHORIZED',
+        code: AuthErrorCode.INVALID_TOKEN,
+      });
+
+      expect(logger.events()).toEqual(['auth.access.rejected']);
+      const entry = logger.find('auth.access.rejected')!;
+      expect(entry.level).toBe('warn');
+      expect(entry.data).toEqual({
+        userId: USER_ID,
+        reason: 'session_revoked',
+      });
+    },
+  );
+
+  it('ignores the legacy refresh columns of the user row', async () => {
+    const { tokens, guard } = setup(
       liveRow({ refreshTokenExpiresAt: new Date(Date.now() - 1000) }),
     );
 
     await expect(
       guard.canActivate(contextWithBearer(accessFor(tokens))),
-    ).rejects.toThrow(ApplicationError);
+    ).resolves.toBe(true);
+  });
+
+  it('database failure while reading the session -> 503 without auth.access.rejected', async () => {
+    const { tokens, sessions, logger, guard } = setup(liveRow());
+    sessions.findByIdAndUserId = async () =>
+      Result.fail(RepositoryError.unavailable('database down'));
+
+    await expect(
+      guard.canActivate(contextWithBearer(accessFor(tokens))),
+    ).rejects.toMatchObject({ kind: 'INFRASTRUCTURE' });
     expect(logger.entries).toEqual([]);
   });
 

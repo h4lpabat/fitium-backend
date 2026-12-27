@@ -6,8 +6,10 @@ import { PasswordHasher } from 'src/domain/services/password-hasher.service';
 import { Result } from 'src/shared/result';
 import {
   InMemoryUserRepository,
+  InMemoryUserSessionRepository,
   USER_ID,
   makeRow,
+  makeSession,
 } from '../auth/testing/auth-fakes-spec';
 import { ChangePasswordUseCase } from './change-password.use-case';
 
@@ -199,17 +201,19 @@ describe('ChangePasswordUseCase', () => {
     expect(repo.row!.refreshTokenExpiresAt).toBeNull();
   });
 
-  it('una rotación concurrente del refresh no se resucita ni se conserva', async () => {
+  it('a session rotated while the password is being changed does not survive the change', async () => {
+    const sessions = new InMemoryUserSessionRepository(repo);
+    const session = makeSession({ tokenVersion: 3 });
+    sessions.seed(session);
     const rotatedHash = sha256('refresh-rotado');
+    const extended = new Date(Date.now() + 7 * DAY_MS);
     hasher.duringHash = async () => {
-      // Rotación que llega mientras bcrypt calcula el nuevo hash.
-      await repo.rotateRefreshToken(
-        USER_ID,
-        3,
-        originalRefreshHash,
-        rotatedHash,
-        new Date(Date.now() + 7 * DAY_MS),
+      // Rotation that arrives while bcrypt computes the new hash.
+      const rotated = await sessions.rotate(
+        session.renew(rotatedHash, extended).getValue(),
+        session.refreshTokenHash,
       );
+      expect(rotated.getValue()).toBe(true);
     };
 
     const result = await useCase.execute(USER_ID, {
@@ -218,15 +222,19 @@ describe('ChangePasswordUseCase', () => {
     });
 
     expect(result.isSuccess()).toBe(true);
-    expect(repo.row!.hashedRefreshToken).toBeNull();
-    expect(repo.row!.hashedRefreshToken).not.toBe(originalRefreshHash);
-    expect(repo.row!.refreshTokenExpiresAt).toBeNull();
     expect(repo.row!.tokenVersion).toBe(4);
+    const stored = sessions.rows.get(session.id)!;
+    expect(stored.tokenVersion).not.toBe(repo.row!.tokenVersion);
+    const lateRotation = await sessions.rotate(
+      stored.renew(sha256('refresh-tardio'), extended).getValue(),
+      rotatedHash,
+    );
+    expect(lateRotation.getValue()).toBe(false);
   });
 
   it('una revocación concurrente no se deshace: tokenVersion se incrementa sobre el valor actual', async () => {
     hasher.duringHash = async () => {
-      await repo.revokeAllSessions(USER_ID); // 3 -> 4 (p. ej. logout)
+      repo.raiseTokenVersion(); // 3 -> 4
     };
 
     const result = await useCase.execute(USER_ID, {

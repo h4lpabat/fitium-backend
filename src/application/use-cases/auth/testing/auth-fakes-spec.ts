@@ -3,12 +3,18 @@
  * build (tsconfig.build excluye los ficheros terminados en "spec.ts") sin que
  * jest lo ejecute como suite (testRegex exige ".spec.ts").
  */
+import {
+  MAX_SESSIONS_PER_USER,
+  UserSession,
+  UserSessionProps,
+} from 'src/domain/entities/user-session.entity';
 import { User } from 'src/domain/entities/user.entity';
 import { RepositoryError } from 'src/domain/errors/repository.error';
 import {
   DeactivateUserOutcome,
   UserRepository,
 } from 'src/domain/repositories/user.repository';
+import { UserSessionRepository } from 'src/domain/repositories/user-session.repository';
 import {
   TokenPayload,
   TokenService,
@@ -18,6 +24,8 @@ import { Result } from 'src/shared/result';
 
 export const USER_ID = '7f1c2a54-3b9e-4c1d-8e2f-0a1b2c3d4e5f';
 export const OTHER_USER_ID = '1a2b3c4d-5e6f-4a1b-8c2d-3e4f5a6b7c8d';
+export const SESSION_ID = '5b0e7c1d-2f3a-4b5c-9d6e-7f8091a2b3c4';
+export const OTHER_SESSION_ID = '6c1f8d2e-3a4b-4c5d-8e7f-8091a2b3c4d5';
 
 export interface UserRow {
   id: string;
@@ -48,11 +56,27 @@ export function makeRow(overrides: Partial<UserRow> = {}): UserRow {
   };
 }
 
+/** A live session of USER_ID, as if read from the database. */
+export function makeSession(
+  overrides: Partial<UserSessionProps> = {},
+): UserSession {
+  return UserSession.rehydrate({
+    id: SESSION_ID,
+    userId: USER_ID,
+    tokenVersion: 0,
+    refreshTokenHash: 'a'.repeat(64),
+    expiresAt: new Date(Date.now() + 60_000),
+    createdAt: new Date(Date.now() - 60_000),
+    lastUsedAt: new Date(Date.now() - 60_000),
+    ...overrides,
+  });
+}
+
 /**
  * Repositorio en memoria con la misma semántica condicional (CAS) que los
  * `updateMany` de PrismaUserRepository.
  *
- * `row` es el usuario principal (el de las pruebas de sesión); `others` son
+ * `row` es el usuario principal (el que inicia sesión); `others` son
  * usuarios adicionales (otros administradores) que solo intervienen en
  * `findById`, `findAll` y la activación/desactivación.
  */
@@ -61,13 +85,6 @@ export class InMemoryUserRepository implements UserRepository {
   public others: UserRow[];
   public fullUpdateCalls = 0;
   public updateStatusCalls = 0;
-  /** Permite forzar que el CAS pierda (simula otra petición que ganó). */
-  public forceCasLoss = false;
-  /**
-   * Se ejecuta en `startSession` justo antes del compare-and-swap: simula una
-   * petición concurrente que confirma entre la lectura del login y su escritura.
-   */
-  public beforeStartSession?: () => Promise<void> | void;
 
   constructor(row: UserRow | null, others: UserRow[] = []) {
     this.row = row ? { ...row } : null;
@@ -82,7 +99,7 @@ export class InMemoryUserRepository implements UserRepository {
     return this.row ? [this.row, ...this.others] : [...this.others];
   }
 
-  private rowById(id: string): UserRow | null {
+  rowById(id: string): UserRow | null {
     const normalized = id.trim().toLowerCase();
     return this.allRows().find((r) => r.id === normalized) ?? null;
   }
@@ -121,6 +138,13 @@ export class InMemoryUserRepository implements UserRepository {
     return Result.ok(true);
   }
 
+  /** What every revocation does to the user row (raises its version). */
+  raiseTokenVersion(): void {
+    this.row.tokenVersion += 1;
+    this.row.hashedRefreshToken = null;
+    this.row.refreshTokenExpiresAt = null;
+  }
+
   async updateStatus(user: User): Promise<Result<User, RepositoryError>> {
     this.updateStatusCalls++;
     return Result.ok(user);
@@ -146,69 +170,6 @@ export class InMemoryUserRepository implements UserRepository {
     return Result.ok(
       this.row && this.row.email === email ? this.toDomain() : null,
     );
-  }
-
-  async startSession(
-    userId: string,
-    expectedTokenVersion: number,
-    newHash: string,
-    newExpiresAt: Date,
-  ): Promise<Result<boolean, RepositoryError>> {
-    await this.beforeStartSession?.();
-    if (
-      !this.row ||
-      this.row.id !== userId ||
-      this.row.tokenVersion !== expectedTokenVersion ||
-      !this.row.isActive
-    ) {
-      return Result.ok(false);
-    }
-    this.row.tokenVersion += 1;
-    this.row.hashedRefreshToken = newHash;
-    this.row.refreshTokenExpiresAt = newExpiresAt;
-    return Result.ok(true);
-  }
-
-  async rotateRefreshToken(
-    userId: string,
-    expectedTokenVersion: number,
-    expectedOldHash: string,
-    newHash: string,
-    newExpiresAt: Date,
-  ): Promise<Result<boolean, RepositoryError>> {
-    if (
-      this.forceCasLoss ||
-      !this.row ||
-      this.row.id !== userId ||
-      this.row.tokenVersion !== expectedTokenVersion ||
-      !this.row.isActive ||
-      this.row.hashedRefreshToken !== expectedOldHash ||
-      !this.row.refreshTokenExpiresAt ||
-      this.row.refreshTokenExpiresAt.getTime() <= Date.now()
-    ) {
-      return Result.ok(false);
-    }
-    this.row.hashedRefreshToken = newHash;
-    this.row.refreshTokenExpiresAt = newExpiresAt;
-    return Result.ok(true);
-  }
-
-  async revokeAllSessions(
-    userId: string,
-    expectedTokenVersion?: number,
-  ): Promise<Result<boolean, RepositoryError>> {
-    if (
-      !this.row ||
-      this.row.id !== userId ||
-      (expectedTokenVersion !== undefined &&
-        this.row.tokenVersion !== expectedTokenVersion)
-    ) {
-      return Result.ok(false);
-    }
-    this.row.tokenVersion += 1;
-    this.row.hashedRefreshToken = null;
-    this.row.refreshTokenExpiresAt = null;
-    return Result.ok(true);
   }
 
   /** Misma lógica de decisión que PrismaUserRepository (tras el bloqueo). */
@@ -265,6 +226,101 @@ export class InMemoryUserRepository implements UserRepository {
     target.hashedRefreshToken = null;
     target.refreshTokenExpiresAt = null;
     return Result.ok(true);
+  }
+}
+
+/**
+ * In-memory sessions with the same conditions as PrismaUserSessionRepository.
+ * It reads the user row from `users`, like the lock and the join do in SQL.
+ */
+export class InMemoryUserSessionRepository implements UserSessionRepository {
+  public readonly rows = new Map<string, UserSession>();
+  /** Forces the rotation to lose (another request won). */
+  public forceCasLoss = false;
+  /**
+   * Runs in `open` just before the user row is checked: simulates a request
+   * that commits between the read of the login and its write.
+   */
+  public beforeOpen?: () => Promise<void> | void;
+
+  constructor(private readonly users: InMemoryUserRepository) {}
+
+  /** Stores a session directly, bypassing the login. */
+  seed(...sessions: UserSession[]): void {
+    for (const session of sessions) this.rows.set(session.id, session);
+  }
+
+  private isCurrentForUser(session: UserSession): boolean {
+    const owner = this.users.rowById(session.userId);
+    return (
+      owner?.isActive === true && owner.tokenVersion === session.tokenVersion
+    );
+  }
+
+  async open(session: UserSession): Promise<Result<boolean, RepositoryError>> {
+    await this.beforeOpen?.();
+    if (!this.isCurrentForUser(session)) {
+      return Result.ok(false);
+    }
+
+    const usable: UserSession[] = [];
+    for (const stored of [...this.rows.values()]) {
+      if (stored.userId !== session.userId) continue;
+      if (
+        stored.isExpired(session.createdAt) ||
+        stored.tokenVersion !== session.tokenVersion
+      ) {
+        this.rows.delete(stored.id);
+      } else {
+        usable.push(stored);
+      }
+    }
+
+    usable
+      .sort((a, b) => b.lastUsedAt.getTime() - a.lastUsedAt.getTime())
+      .slice(MAX_SESSIONS_PER_USER - 1)
+      .forEach((surplus) => this.rows.delete(surplus.id));
+
+    this.rows.set(session.id, session);
+    return Result.ok(true);
+  }
+
+  async findByIdAndUserId(
+    sessionId: string,
+    userId: string,
+  ): Promise<Result<UserSession | null, RepositoryError>> {
+    const stored = this.rows.get(sessionId);
+    return Result.ok(stored?.userId === userId ? stored : null);
+  }
+
+  async rotate(
+    renewed: UserSession,
+    expectedOldHash: string,
+  ): Promise<Result<boolean, RepositoryError>> {
+    const stored = this.rows.get(renewed.id);
+    if (
+      this.forceCasLoss ||
+      !stored ||
+      stored.userId !== renewed.userId ||
+      stored.refreshTokenHash !== expectedOldHash ||
+      stored.isExpired(renewed.lastUsedAt) ||
+      stored.tokenVersion !== renewed.tokenVersion ||
+      !this.isCurrentForUser(stored)
+    ) {
+      return Result.ok(false);
+    }
+    this.rows.set(renewed.id, renewed);
+    return Result.ok(true);
+  }
+
+  async close(
+    sessionId: string,
+    userId: string,
+  ): Promise<Result<boolean, RepositoryError>> {
+    if (this.rows.get(sessionId)?.userId !== userId) {
+      return Result.ok(false);
+    }
+    return Result.ok(this.rows.delete(sessionId));
   }
 }
 

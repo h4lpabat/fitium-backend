@@ -1,7 +1,10 @@
+import { randomUUID } from 'node:crypto';
 import { ApplicationError } from 'src/application/errors/application.error';
 import { AuthErrorCode } from 'src/application/errors/error-codes';
 import { UserMapper } from 'src/application/mappers/user.mapper';
+import { UserSession } from 'src/domain/entities/user-session.entity';
 import { UserRepository } from 'src/domain/repositories/user.repository';
+import { UserSessionRepository } from 'src/domain/repositories/user-session.repository';
 import { PasswordHasher } from 'src/domain/services/password-hasher.service';
 import { Result } from 'src/shared/result';
 import { LoginInput } from './dtos/login.input';
@@ -22,35 +25,26 @@ import { logSafely } from 'src/application/shared/log-safely';
  * bad_credentials): el motivo solo queda en el log.
  */
 type LoginFailureReason =
-  | 'unknown_user'
-  | 'bad_credentials'
-  | 'inactive_user'
-  | 'session_conflict';
+  'unknown_user' | 'bad_credentials' | 'inactive_user' | 'session_conflict';
 
 /**
- * Inicio de sesión con política de UNA sola sesión activa por usuario.
- *
- * Cada login exitoso abre una sesión nueva y cierra la anterior de forma
- * atómica (`UserRepository.startSession`): incrementa `tokenVersion` y guarda el
- * hash del nuevo refresh en un único UPDATE condicionado a la versión leída.
- * Consecuencias:
- *   - Los access tokens del dispositivo anterior quedan rechazados de inmediato
- *     por JwtAuthGuard (tokenVersion distinta).
- *   - Su refresh falla en RefreshTokenUseCase con 401 AUTH_SESSION_REVOKED en el
- *     chequeo de tokenVersion, que va ANTES del de hash: no se interpreta como
- *     reutilización y la sesión nueva no se revoca.
- *   - Dos logins concurrentes del mismo usuario leen la misma versión; solo uno
- *     gana el compare-and-swap. El perdedor responde 401 AUTH_SESSION_REVOKED
- *     sin devolver tokens (el cliente puede reintentar, lo que cerrará la sesión
- *     del ganador, como cualquier login posterior).
- *   - Una revocación (logout, cambio de contraseña, reutilización) concurrente
- *     con el login también hace perder el CAS: no se emiten tokens.
+ * Login. Each login opens a session of its own (`UserSession`), so the same
+ * user can be logged in on several devices at once:
+ *   - It does not raise `tokenVersion`: that would log out every other device.
+ *     Only a password change or reset and (de)activating the user raise it.
+ *   - `UserSessionRepository.open` stores the session only if the user is still
+ *     active and keeps the version read here. If a revocation commits in
+ *     between, the answer is 401 AUTH_SESSION_REVOKED and no tokens are issued.
+ *   - Simultaneous logins of the same user all succeed.
+ *   - Beyond `MAX_SESSIONS_PER_USER`, opening a session closes the least
+ *     recently used one: that device gets a 401 on its next request.
  */
 export class LoginUseCase {
   private _dummyHash?: string;
 
   constructor(
     private readonly _userRepository: UserRepository,
+    private readonly _sessionRepository: UserSessionRepository,
     private readonly _passwordHasher: PasswordHasher,
     private readonly _jwtService: TokenService,
     private readonly _logger: AppLogger,
@@ -114,21 +108,11 @@ export class LoginUseCase {
       );
     }
 
-    // Política de UNA sola sesión activa: abrir sesión incrementa
-    // `tokenVersion`, lo que invalida los tokens de la sesión anterior.
-    // `revokeTokens` comprueba además el tope de tokenVersion (INT de PostgreSQL)
-    // y devuelve el usuario con la versión con la que se firman los tokens.
-    const nextVersionResult = user.revokeTokens();
-    if (nextVersionResult.isFailure()) {
-      return Result.fail(fromDomainError(nextVersionResult.getError()));
-    }
-
-    const nextVersionUser = nextVersionResult.getValue();
-
     const subject: TokenSubject = {
       sub: user.id as string,
       name: user.name,
-      tokenVersion: nextVersionUser.tokenVersion,
+      tokenVersion: user.tokenVersion,
+      sessionId: randomUUID(),
     };
 
     let accessToken: string;
@@ -156,26 +140,22 @@ export class LoginUseCase {
     }
 
     // sha256 (no bcrypt): ver refresh-token-hash.ts.
-    const sessionResult = nextVersionUser.setRefreshToken(
-      hashRefreshToken(refreshToken),
-      refreshTokenExpiresAt,
-    );
+    const sessionResult = UserSession.create({
+      id: subject.sessionId,
+      userId: subject.sub,
+      tokenVersion: subject.tokenVersion,
+      refreshTokenHash: hashRefreshToken(refreshToken),
+      expiresAt: refreshTokenExpiresAt,
+    });
 
     if (sessionResult.isFailure()) {
       return Result.fail(fromDomainError(sessionResult.getError()));
     }
 
-    const sessionUser = sessionResult.getValue();
-
-    // Compare-and-swap sobre la tokenVersion leída: incrementa la versión y
-    // guarda el hash en una sola sentencia. Si otro login o una revocación
-    // cambió la versión entre la lectura y la escritura, no se emiten tokens
-    // (los firmados arriba se descartan sin salir del proceso).
-    const started = await this._userRepository.startSession(
-      user.id as string,
-      user.tokenVersion,
-      sessionUser.hashRefreshToken as string,
-      sessionUser.refreshTokenExpiresAt as Date,
+    // `false`: the user was deactivated or its version changed since it was
+    // read. The tokens signed above are discarded.
+    const started = await this._sessionRepository.open(
+      sessionResult.getValue(),
     );
 
     if (started.isFailure()) {
@@ -192,16 +172,14 @@ export class LoginUseCase {
       );
     }
 
-    // Después de confirmar la sesión en BD: un CAS perdido no llega aquí.
+    // Después de confirmar la sesión en BD: un login rechazado no llega aquí.
     logSafely(this._logger, 'info', 'auth.login.succeeded', () => ({
       userId: user.id,
-      // La sesión anterior seguía viva y este login la cerró (otro dispositivo
-      // queda fuera). Útil para explicar "me sacaron de la sesión".
-      replacedActiveSession: user.hasValidRefreshToken(),
+      sessionId: subject.sessionId,
     }));
 
     return Result.ok(
-      UserMapper.toLoginResponseDTO(sessionUser, accessToken, refreshToken),
+      UserMapper.toLoginResponseDTO(user, accessToken, refreshToken),
     );
   }
 

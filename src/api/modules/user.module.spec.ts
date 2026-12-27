@@ -54,6 +54,7 @@ import { EmailSender } from 'src/application/ports/email-sender';
 import { ConsoleEmailSender } from 'src/infrastructure/email/console-email-sender';
 import { SmtpEmailSender } from 'src/infrastructure/email/smtp-email-sender';
 import { PrismaPasswordResetTokenRepository } from 'src/infrastructure/persistence/prisma/prisma-password-reset-token.repository';
+import { PrismaUserSessionRepository } from 'src/infrastructure/persistence/prisma/prisma-user-session.repository';
 import { BcryptPasswordHasher } from 'src/infrastructure/services/bcrypt-password-hasher.service';
 import { UserController } from '../controllers/user.controller';
 import { ChangePasswordUseCase } from 'src/application/use-cases/user/change-password.use-case';
@@ -128,6 +129,19 @@ describe('UserModule (DI)', () => {
 
     expect(instance).toBeInstanceOf(useCase);
     expect(Reflect.get(instance, field)).toBe(logger);
+  });
+
+  it.each([
+    [LoginUseCase, '_sessionRepository'],
+    [RefreshTokenUseCase, '_sessionRepository'],
+    [LogoutUseCase, 'sessionRepository'],
+  ] as const)('%p receives the shared session repository', (useCase, field) => {
+    const sessions = moduleRef.get(PrismaUserSessionRepository, {
+      strict: false,
+    });
+
+    expect(sessions).toBeInstanceOf(PrismaUserSessionRepository);
+    expect(Reflect.get(moduleRef.get(useCase), field)).toBe(sessions);
   });
 
   it('LoginUseCase recibe la clave de huellas derivada, no el secreto JWT', () => {

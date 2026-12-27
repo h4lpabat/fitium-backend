@@ -3,8 +3,9 @@ import { fromRepositoryError } from 'src/application/errors/error.mapper';
 import { AuthErrorCode } from 'src/application/errors/error-codes';
 import { AppLogger } from 'src/application/shared/app-logger';
 import { UserMapper } from 'src/application/mappers/user.mapper';
-import { User } from 'src/domain/entities/user.entity';
+import { UserSession } from 'src/domain/entities/user-session.entity';
 import { UserRepository } from 'src/domain/repositories/user.repository';
+import { UserSessionRepository } from 'src/domain/repositories/user-session.repository';
 import {
   TokenPayload,
   TokenService,
@@ -28,43 +29,41 @@ type RefreshRejectionReason =
   | 'concurrent_rotation';
 
 /**
- * Renueva la sesión con rotación de refresh token y detección de reutilización.
+ * Renews the session of ONE device, rotating its refresh token and detecting
+ * reuse. The user's other sessions are never affected.
  *
- * Orden de comprobaciones:
- *   1. Firma, algoritmo (HS256), expiración, `typ === 'refresh'` y `jti`.
- *   2. El usuario existe y está activo.
- *   3. `payload.tokenVersion === user.tokenVersion` (no revocado). Si no
- *      coincide responde 401 AUTH_SESSION_REVOKED SIN revocar nada: es el caso
- *      de un dispositivo cuya sesión cerró un login posterior (política de una
- *      sola sesión activa, ver LoginUseCase) o un logout/cambio de contraseña.
- *      Este chequeo DEBE ir antes del de hash (paso 5): si no, el refresh del
- *      dispositivo anterior se tomaría como reutilización y cerraría también la
- *      sesión nueva.
- *   4. La sesión guardada no ha expirado (`hasValidRefreshToken`).
- *   5. sha256(token) coincide con `hashedRefreshToken`. Si NO coincide con la
- *      MISMA tokenVersion, el token ya fue rotado: se trata como reutilización
- *      (posible robo) y se revocan todas las sesiones del usuario (revocación
- *      condicionada a la versión leída).
+ * Order of the checks:
+ *   1. Signature, algorithm (HS256), expiration, `typ === 'refresh'`, `jti` and
+ *      `sessionId`. Tokens issued before sessions were per device have no
+ *      `sessionId`: 401, and the user logs in again once.
+ *   2. The user exists and is active.
+ *   3. `payload.tokenVersion === user.tokenVersion`, and the session exists,
+ *      belongs to the user and has that version. Otherwise 401
+ *      AUTH_SESSION_REVOKED: logout, eviction by a newer login, password change.
+ *   4. The stored session has not expired.
+ *   5. sha256(token) is the stored hash. If it is NOT, the token was already
+ *      rotated: it is treated as reuse (possible theft) and that session is
+ *      closed.
+ *   6. Atomic rotation (compare-and-swap) in the database. If another refresh
+ *      with the same token won the race, this one answers 401 without issuing
+ *      tokens. Nothing is closed here: it may be a legitimate double submit; if
+ *      the losing token is presented again, step 5 detects it.
  *
- * Requisito para el frontend: dos pestañas del MISMO dispositivo comparten el
- * refresh token y deben serializar la renovación (single-flight: una sola
- * petición de refresh en vuelo, el resto espera su resultado). Si ambas
- * renuevan con el mismo token, la segunda que llegue después de la rotación
- * presenta un token ya rotado y se revocan todas las sesiones.
- *   6. Rotación atómica (compare-and-swap) del hash en BD. Si otro refresh con
- *      el mismo token ganó la carrera, este responde 401 sin emitir tokens. No
- *      se revoca aquí: puede ser un doble envío legítimo del cliente; si el
- *      token perdedor se vuelve a presentar, el paso 5 lo detecta y revoca.
+ * Requirement for the frontend: two tabs of the SAME device share the refresh
+ * token and must serialize the renewal (single-flight: one refresh request in
+ * flight, the rest wait for its result). If both renew with the same token, the
+ * one that arrives after the rotation closes the session of that device.
  *
- * Política de sesión: DESLIZANTE. Cada refresh exitoso extiende
- * `refreshTokenExpiresAt` a ahora + JWT_REFRESH_EXPIRES_IN (la `exp` del nuevo
- * refresh), de modo que una sesión activa no caduca a los N días del login.
- * PENDIENTE: no hay tope absoluto de vida de sesión; requeriría una columna
- * nueva (p. ej. `sessionStartedAt`) que no existe en el schema actual.
+ * The session is SLIDING: each successful refresh extends it to now +
+ * JWT_REFRESH_EXPIRES_IN (the `exp` of the new refresh), so an active session
+ * does not expire N days after the login.
+ * PENDING: there is no absolute limit to the life of a session. It could be
+ * measured from `UserSession.createdAt`.
  */
 export class RefreshTokenUseCase {
   constructor(
     private readonly _userRepository: UserRepository,
+    private readonly _sessionRepository: UserSessionRepository,
     private readonly _tokenService: TokenService,
     private readonly _logger: AppLogger,
   ) {}
@@ -109,16 +108,24 @@ export class RefreshTokenUseCase {
     }
 
     if (payload.tokenVersion !== user.tokenVersion) {
-      this.logRejected(user.id, 'session_revoked');
-      return Result.fail(
-        ApplicationError.unauthorized(
-          'La sesión fue revocada',
-          AuthErrorCode.SESSION_REVOKED,
-        ),
-      );
+      return Result.fail(this.sessionRevoked(user.id));
     }
 
-    if (!user.hasValidRefreshToken()) {
+    const sessionResult = await this._sessionRepository.findByIdAndUserId(
+      payload.sessionId,
+      user.id,
+    );
+    if (sessionResult.isFailure()) {
+      return Result.fail(fromRepositoryError(sessionResult.getError()));
+    }
+
+    const session = sessionResult.getValue();
+
+    if (!session || session.tokenVersion !== user.tokenVersion) {
+      return Result.fail(this.sessionRevoked(user.id));
+    }
+
+    if (session.isExpired()) {
       this.logRejected(user.id, 'session_expired');
       return Result.fail(
         ApplicationError.unauthorized(
@@ -128,16 +135,15 @@ export class RefreshTokenUseCase {
       );
     }
 
-    const storedHash = user.hashRefreshToken as string;
-
-    if (!refreshTokenMatchesHash(presentedToken, storedHash)) {
-      return Result.fail(await this.revokeOnReuse(user));
+    if (!refreshTokenMatchesHash(presentedToken, session.refreshTokenHash)) {
+      return Result.fail(await this.closeOnReuse(session));
     }
 
     const subject: TokenSubject = {
       sub: user.id,
       name: user.name,
       tokenVersion: user.tokenVersion,
+      sessionId: session.id,
     };
 
     let accessToken: string;
@@ -165,28 +171,23 @@ export class RefreshTokenUseCase {
     }
 
     // Valida el nuevo hash/expiración con las reglas del dominio.
-    const rotated = user.setRefreshToken(
+    const renewed = session.renew(
       hashRefreshToken(newRefreshToken),
       newExpiresAt,
     );
-    if (rotated.isFailure()) {
+    if (renewed.isFailure()) {
       return Result.fail(
         ApplicationError.internal(
           'No se pudo renovar la sesión',
           AuthErrorCode.TOKEN_GENERATION_FAILED,
-          rotated.getError(),
+          renewed.getError(),
         ),
       );
     }
 
-    const rotatedUser = rotated.getValue();
-
-    const casResult = await this._userRepository.rotateRefreshToken(
-      user.id,
-      user.tokenVersion,
-      storedHash,
-      rotatedUser.hashRefreshToken as string,
-      rotatedUser.refreshTokenExpiresAt as Date,
+    const casResult = await this._sessionRepository.rotate(
+      renewed.getValue(),
+      session.refreshTokenHash,
     );
 
     if (casResult.isFailure()) {
@@ -206,7 +207,7 @@ export class RefreshTokenUseCase {
     let output: LoginOutput;
     try {
       output = UserMapper.toLoginResponseDTO(
-        rotatedUser,
+        user,
         accessToken,
         newRefreshToken,
       );
@@ -234,10 +235,10 @@ export class RefreshTokenUseCase {
    * eso va en `data` (el `sub` del token). No se registran JWT mal
    * formados/caducados (ruido; el 401 ya consta en el log de acceso).
    *
-   * Nivel: `session_revoked` va en info porque es el flujo normal de la sesión
-   * única (otro login, un logout o un cambio de contraseña reemplazó la
-   * sesión y el dispositivo anterior intenta renovar); el resto, en warn
-   * (señales de seguridad). `reuse_detected` tiene su propio evento en warn.
+   * Nivel: `session_revoked` va en info porque es un flujo normal (un logout,
+   * un cambio de contraseña o el límite de sesiones por usuario cerró la sesión
+   * y ese dispositivo intenta renovar); el resto, en warn (señales de
+   * seguridad). `reuse_detected` tiene su propio evento en warn.
    */
   private logRejected(userId: string, reason: RefreshRejectionReason): void {
     const level = reason === 'session_revoked' ? 'info' : 'warn';
@@ -248,65 +249,55 @@ export class RefreshTokenUseCase {
   }
 
   /**
-   * `auth.refresh.reuse_detected` (warn): se presentó un refresh ya rotado
-   * (posible robo del token). Evento propio para poder alertar sobre él. Nivel
-   * warn y no error: también lo provoca un cliente que no serializa la
-   * renovación (dos pestañas), y `error` se reserva a fallos del sistema.
-   * `sessionsRevoked` indica si esta petición cerró las sesiones (false si un
-   * login concurrente ya había cambiado la versión o si la revocación falló;
-   * en ese caso se adjunta el error).
+   * `auth.refresh.reuse_detected` (warn): an already rotated refresh was
+   * presented (possible theft). It has its own event so that it can trigger an
+   * alert. warn and not error: a client that does not serialize the renewal
+   * (two tabs) also causes it, and `error` is reserved for system failures.
+   * `sessionRevoked` tells whether this request closed the session (false if it
+   * was already closed or closing it failed; then the error is attached).
    */
   private logReuse(
-    userId: string,
-    sessionsRevoked: boolean,
+    session: UserSession,
+    sessionRevoked: boolean,
     error?: unknown,
   ): void {
     logSafely(
       this._logger,
       'warn',
       'auth.refresh.reuse_detected',
-      () => ({ userId, sessionsRevoked }),
+      () => ({ userId: session.userId, sessionId: session.id, sessionRevoked }),
       error,
     );
   }
 
   /**
-   * Un refresh válido en firma y versión pero cuyo hash ya no es el vigente es
-   * un token rotado que se está reutilizando: se revocan todas las sesiones
-   * (incrementa tokenVersion y borra el hash) y se responde 401 siempre.
+   * A refresh with a valid signature and a live session, but whose hash is no
+   * longer the stored one, is a rotated token being reused. Only the session it
+   * belongs to is closed; the other devices are not compromised.
    */
-  private async revokeOnReuse(user: User): Promise<ApplicationError> {
-    const reused = ApplicationError.unauthorized(
+  private async closeOnReuse(session: UserSession): Promise<ApplicationError> {
+    const closeResult = await this._sessionRepository.close(
+      session.id,
+      session.userId,
+    );
+    if (closeResult.isFailure()) {
+      this.logReuse(session, false, closeResult.getError());
+      return fromRepositoryError(closeResult.getError());
+    }
+
+    this.logReuse(session, closeResult.getValue());
+    return ApplicationError.unauthorized(
       'El token de refresco ya fue utilizado',
       AuthErrorCode.REFRESH_TOKEN_REUSED,
     );
+  }
 
-    // Comprobación de invariantes del dominio (límite de tokenVersion).
-    const userId = user.id as string;
-    const revoked = user.revokeTokens();
-    if (revoked.isFailure()) {
-      this.logReuse(userId, false, revoked.getError());
-      return ApplicationError.internal(
-        'No se pudo revocar la sesión',
-        AuthErrorCode.REFRESH_TOKEN_REUSED,
-        revoked.getError(),
-      );
-    }
-
-    // Condicionada a la versión leída: si entre la lectura y esta escritura un
-    // login abrió una sesión nueva (tokenVersion + 1), esa sesión no pertenece
-    // a la familia de tokens comprometida y no se cierra.
-    const revokeResult = await this._userRepository.revokeAllSessions(
-      userId,
-      user.tokenVersion,
+  private sessionRevoked(userId: string): ApplicationError {
+    this.logRejected(userId, 'session_revoked');
+    return ApplicationError.unauthorized(
+      'La sesión fue revocada',
+      AuthErrorCode.SESSION_REVOKED,
     );
-    if (revokeResult.isFailure()) {
-      this.logReuse(userId, false, revokeResult.getError());
-      return fromRepositoryError(revokeResult.getError());
-    }
-
-    this.logReuse(userId, revokeResult.getValue());
-    return reused;
   }
 
   private invalidRefreshToken(cause: unknown): ApplicationError {

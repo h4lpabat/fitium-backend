@@ -5,6 +5,7 @@ import { PrismaUnitOfWork } from 'src/infrastructure/persistence/prisma/unit-of-
 import { UnitOfWork } from 'src/application/shared/unit-of-work';
 import { PrismaMembershipPlanRepository } from 'src/infrastructure/persistence/prisma/prisma-membership-plan.repository';
 import { PrismaUserRepository } from 'src/infrastructure/persistence/prisma/prisma-user.repository';
+import { PrismaUserSessionRepository } from 'src/infrastructure/persistence/prisma/prisma-user-session.repository';
 import { PrismaProductRepository } from 'src/infrastructure/persistence/prisma/prisma-product.repository';
 import { PrismaInventoryMovementRepository } from 'src/infrastructure/persistence/prisma/prisma-inventory-movement.repository';
 import { PrismaSaleRepository } from 'src/infrastructure/persistence/prisma/prisma-sale.repository';
@@ -22,6 +23,7 @@ import { PrismaPasswordResetTokenRepository } from 'src/infrastructure/persisten
     PrismaCustomerRepository,
     PrismaMembershipPlanRepository,
     PrismaUserRepository,
+    PrismaUserSessionRepository,
     PrismaProductRepository,
     PrismaInventoryMovementRepository,
     PrismaSaleRepository,
@@ -42,6 +44,7 @@ import { PrismaPasswordResetTokenRepository } from 'src/infrastructure/persisten
     PrismaCustomerRepository,
     PrismaMembershipPlanRepository,
     PrismaUserRepository,
+    PrismaUserSessionRepository,
     PrismaProductRepository,
     PrismaInventoryMovementRepository,
     PrismaSaleRepository,

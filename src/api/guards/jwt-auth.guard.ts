@@ -16,15 +16,14 @@ import {
   TokenService,
 } from 'src/domain/services/token.service';
 import { PrismaUserRepository } from 'src/infrastructure/persistence/prisma/prisma-user.repository';
+import { PrismaUserSessionRepository } from 'src/infrastructure/persistence/prisma/prisma-user-session.repository';
 import { IS_PUBLIC_KEY } from '../decorators/public.decorator';
 import { logSafely } from 'src/application/shared/log-safely';
 
 type AuthenticatedRequest = Request & { user?: TokenPayload };
 
 type AccessRejectionReason =
-  | 'user_not_found'
-  | 'inactive_user'
-  | 'session_revoked';
+  'user_not_found' | 'inactive_user' | 'session_revoked';
 
 @Injectable()
 export class JwtAuthGuard implements CanActivate {
@@ -32,6 +31,7 @@ export class JwtAuthGuard implements CanActivate {
     @Inject(TOKEN_SERVICE) private readonly _tokenService: TokenService,
     private readonly _reflector: Reflector,
     private readonly _userRepository: PrismaUserRepository,
+    private readonly _sessionRepository: PrismaUserSessionRepository,
     private readonly _logger: AppLogger,
   ) {}
 
@@ -57,7 +57,7 @@ export class JwtAuthGuard implements CanActivate {
       );
     }
 
-    // 3. Verificar (firma, expiración y typ === 'access')
+    // 3. Verificar (firma, expiración, typ === 'access' y sessionId)
     let payload: TokenPayload;
 
     try {
@@ -102,14 +102,27 @@ export class JwtAuthGuard implements CanActivate {
     }
 
     if (payload.tokenVersion !== user.tokenVersion) {
-      this.logRejected(payload.sub, 'session_revoked');
-      throw ApplicationError.unauthorized(
-        'La sesión fue revocada',
-        AuthErrorCode.INVALID_TOKEN,
-      );
+      throw this.sessionRevoked(payload.sub);
     }
 
-    if (!user.hasValidRefreshToken()) {
+    // 5. The session of this device must still be open: a logout, an eviction
+    // or a detected reuse takes effect without waiting for the token to expire.
+    const sessionResult = await this._sessionRepository.findByIdAndUserId(
+      payload.sessionId,
+      payload.sub,
+    );
+
+    if (sessionResult.isFailure()) {
+      throw fromRepositoryError(sessionResult.getError());
+    }
+
+    const session = sessionResult.getValue();
+
+    if (!session || session.tokenVersion !== user.tokenVersion) {
+      throw this.sessionRevoked(payload.sub);
+    }
+
+    if (session.isExpired()) {
       throw ApplicationError.unauthorized(
         'La sesión ha expirado',
         AuthErrorCode.TOKEN_EXPIRED,
@@ -120,11 +133,19 @@ export class JwtAuthGuard implements CanActivate {
     return true;
   }
 
+  private sessionRevoked(userId: string): ApplicationError {
+    this.logRejected(userId, 'session_revoked');
+    return ApplicationError.unauthorized(
+      'La sesión fue revocada',
+      AuthErrorCode.INVALID_TOKEN,
+    );
+  }
+
   /**
    * `auth.access.rejected` (warn) SOLO para rechazos con relevancia de
-   * seguridad de un access token con firma válida: sesión revocada, usuario
+   * seguridad de un access token con firma válida: sesión revocada o cerrada, usuario
    * desactivado o inexistente. No se registran tokens ausentes, mal formados o
-   * caducados ni la sesión de refresh caducada (ruido: el 401 ya consta en el
+   * caducados ni la sesión caducada (ruido: el 401 ya consta en el
    * log de acceso). El guard corre antes de fijar el userId en el contexto,
    * por eso va en `data` (el `sub` del token, nunca el token).
    */

@@ -1,7 +1,7 @@
 import { createHash, timingSafeEqual } from 'node:crypto';
 
 /**
- * Hash de un refresh token para guardarlo en `hashedRefreshToken`.
+ * Hash de un refresh token para guardarlo en `UserSession.refreshTokenHash`.
  *
  * Se usa SHA-256 (hex, 64 caracteres) y no bcrypt: el refresh es un JWT de alta
  * entropía (incluye un `jti` aleatorio), así que no necesita un hash lento, y

@@ -63,7 +63,7 @@ export class PrismaUserRepository implements UserRepository {
         where: { id: idResult.getValue() },
         // Sin campos de sesión (tokenVersion, hashedRefreshToken,
         // refreshTokenExpiresAt): reescribirlos con valores leídos antes
-        // resucitaría tokens revocados o desharía una rotación concurrente.
+        // resucitaría tokens revocados.
         // Solo los escriben los métodos atómicos dedicados.
         data: {
           name: user.name,
@@ -198,84 +198,6 @@ export class PrismaUserRepository implements UserRepository {
     return this.toDomainResult(record, 'read');
   }
 
-  async startSession(
-    userId: string,
-    expectedTokenVersion: number,
-    newHash: string,
-    newExpiresAt: Date,
-  ): Promise<Result<boolean, RepositoryError>> {
-    const idResult = this.validateId(userId, 'update');
-    if (idResult.isFailure()) {
-      return Result.fail(idResult.getError());
-    }
-
-    try {
-      // Compare-and-swap: un único UPDATE ... WHERE tokenVersion = leída. Si
-      // dos logins concurrentes leyeron la misma versión, solo uno ve count 1.
-      const { count } = await this._prismaService.user.updateMany({
-        // `isActive: true`: un usuario desactivado entre la lectura del login
-        // y esta escritura no puede quedar con una sesión viva.
-        where: {
-          id: idResult.getValue(),
-          tokenVersion: expectedTokenVersion,
-          isActive: true,
-        },
-        data: {
-          tokenVersion: { increment: 1 },
-          hashedRefreshToken: newHash,
-          refreshTokenExpiresAt: newExpiresAt,
-        },
-      });
-
-      return Result.ok<boolean, RepositoryError>(count === 1);
-    } catch (error) {
-      return this.failure(error, 'Error guardando la sesión del usuario', {
-        entity: USER_ENTITY,
-        field: 'hashedRefreshToken',
-        operation: 'update',
-      });
-    }
-  }
-
-  async rotateRefreshToken(
-    userId: string,
-    expectedTokenVersion: number,
-    expectedOldHash: string,
-    newHash: string,
-    newExpiresAt: Date,
-  ): Promise<Result<boolean, RepositoryError>> {
-    const idResult = this.validateId(userId, 'update');
-    if (idResult.isFailure()) {
-      return Result.fail(idResult.getError());
-    }
-
-    try {
-      // Compare-and-swap: un único UPDATE ... WHERE hash = viejo. Si dos
-      // refresh concurrentes presentan el mismo token, solo uno ve count === 1.
-      const { count } = await this._prismaService.user.updateMany({
-        where: {
-          id: idResult.getValue(),
-          tokenVersion: expectedTokenVersion,
-          isActive: true,
-          hashedRefreshToken: expectedOldHash,
-          refreshTokenExpiresAt: { gt: new Date() },
-        },
-        data: {
-          hashedRefreshToken: newHash,
-          refreshTokenExpiresAt: newExpiresAt,
-        },
-      });
-
-      return Result.ok<boolean, RepositoryError>(count === 1);
-    } catch (error) {
-      return this.failure(error, 'Error rotando la sesión del usuario', {
-        entity: USER_ENTITY,
-        field: 'hashedRefreshToken',
-        operation: 'update',
-      });
-    }
-  }
-
   async changePasswordAndRevokeSessions(
     userId: string,
     expectedCurrentPasswordHash: string,
@@ -312,38 +234,6 @@ export class PrismaUserRepository implements UserRepository {
     }
   }
 
-  async revokeAllSessions(
-    userId: string,
-    expectedTokenVersion?: number,
-  ): Promise<Result<boolean, RepositoryError>> {
-    const idResult = this.validateId(userId, 'update');
-    if (idResult.isFailure()) {
-      return Result.fail(idResult.getError());
-    }
-
-    try {
-      const { count } = await this._prismaService.user.updateMany({
-        where:
-          expectedTokenVersion === undefined
-            ? { id: idResult.getValue() }
-            : { id: idResult.getValue(), tokenVersion: expectedTokenVersion },
-        data: {
-          tokenVersion: { increment: 1 },
-          hashedRefreshToken: null,
-          refreshTokenExpiresAt: null,
-        },
-      });
-
-      return Result.ok<boolean, RepositoryError>(count === 1);
-    } catch (error) {
-      return this.failure(error, 'Error revocando las sesiones del usuario', {
-        entity: USER_ENTITY,
-        field: 'tokenVersion',
-        operation: 'update',
-      });
-    }
-  }
-
   async deactivateAndRevokeSessions(
     targetUserId: string,
     actorUserId: string,
@@ -373,8 +263,8 @@ export class PrismaUserRepository implements UserRepository {
         // evaluar `is_active` sobre la versión confirmada: si la primera
         // desactivó a su actor o a su objetivo, ya no aparecen.
         // FOR NO KEY UPDATE (el bloqueo de un UPDATE que no toca la clave) y no
-        // FOR UPDATE: entra en conflicto con otras desactivaciones y con los
-        // UPDATE de sesión, pero NO con el FOR KEY SHARE de los INSERT con FK
+        // FOR UPDATE: entra en conflicto con otras desactivaciones y con el
+        // inicio de sesión, pero NO con el FOR KEY SHARE de los INSERT con FK
         // a users (ventas, pagos, movimientos), que no quedan bloqueados.
         // Plantilla etiquetada sin parámetros: no se concatena nada.
         const rows = await client.$queryRaw<Array<{ id: string }>>`

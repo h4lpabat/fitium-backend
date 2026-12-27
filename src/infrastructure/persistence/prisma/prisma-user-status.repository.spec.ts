@@ -184,39 +184,4 @@ describe('PrismaUserRepository (estado y sesiones)', () => {
       expect(result.getValue()).toBe(false);
     });
   });
-
-  describe('isActive en los CAS de sesión', () => {
-    it('startSession exige isActive: true', async () => {
-      const { repository, prisma } = setup();
-      prisma.user.updateMany.mockResolvedValue({ count: 1 });
-
-      await repository.startSession(TARGET_ID, 3, 'h'.repeat(64), new Date());
-
-      expect(prisma.user.updateMany.mock.calls[0][0].where).toEqual({
-        id: TARGET_ID,
-        tokenVersion: 3,
-        isActive: true,
-      });
-    });
-
-    it('rotateRefreshToken exige isActive: true', async () => {
-      const { repository, prisma } = setup();
-      prisma.user.updateMany.mockResolvedValue({ count: 1 });
-
-      await repository.rotateRefreshToken(
-        TARGET_ID,
-        3,
-        'o'.repeat(64),
-        'n'.repeat(64),
-        new Date(),
-      );
-
-      expect(prisma.user.updateMany.mock.calls[0][0].where).toMatchObject({
-        id: TARGET_ID,
-        tokenVersion: 3,
-        isActive: true,
-        hashedRefreshToken: 'o'.repeat(64),
-      });
-    });
-  });
 });

@@ -23,6 +23,7 @@ import { UserController } from './user.controller';
 
 const ACTOR_ID = '1a2b3c4d-5e6f-4a1b-8c2d-3e4f5a6b7c8d';
 const TARGET_ID = '7f1c2a54-3b9e-4c1d-8e2f-0a1b2c3d4e5f';
+const SESSION_ID = '5b0e7c1d-2f3a-4b5c-9d6e-7f8091a2b3c4';
 
 describe('UserController (HTTP)', () => {
   let app: INestApplication;
@@ -56,6 +57,7 @@ describe('UserController (HTTP)', () => {
         sub: ACTOR_ID,
         name: 'Admin',
         tokenVersion: 6,
+        sessionId: SESSION_ID,
         typ: 'access',
       };
       next();
@@ -126,11 +128,11 @@ describe('UserController (HTTP)', () => {
   });
 
   describe('POST /auth/logout', () => {
-    it('pasa el sub y la tokenVersion del access token al caso de uso', async () => {
+    it('passes the user and the session of the access token to the use case', async () => {
       const response = await request(app.getHttpServer()).post('/auth/logout');
 
       expect(response.status).toBe(201);
-      expect(logout.execute).toHaveBeenCalledWith(ACTOR_ID, 6);
+      expect(logout.execute).toHaveBeenCalledWith(ACTOR_ID, SESSION_ID);
     });
   });
 

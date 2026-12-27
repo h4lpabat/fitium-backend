@@ -89,9 +89,7 @@ function mapKnownPrismaError(
   // P2010: la consulta cruda falló. Prisma puede adjuntar el SQLSTATE real en
   // `meta.code`; si existe, se usa para dar un error más preciso.
   if (error.code === 'P2010') {
-    const sqlState = isRecord(error.meta)
-      ? readErrorCode(error.meta)
-      : undefined;
+    const sqlState = readRawQuerySqlState(error.meta);
     if (sqlState) {
       const mapped = mapPostgresSqlState(sqlState, options);
       if (mapped) return mapped;
@@ -631,6 +629,23 @@ function mapOperationalError(
   }
 
   return null;
+}
+
+/**
+ * SQLSTATE of a failed raw query. With a driver adapter, Prisma 7 nests it in
+ * `meta.driverAdapterError.cause.originalCode`.
+ */
+function readRawQuerySqlState(meta: unknown): string | undefined {
+  if (!isRecord(meta)) return undefined;
+
+  const adapterError = meta.driverAdapterError;
+  const cause = isRecord(adapterError) ? adapterError.cause : undefined;
+
+  if (isRecord(cause) && typeof cause.originalCode === 'string') {
+    return cause.originalCode.trim().toUpperCase();
+  }
+
+  return readErrorCode(meta);
 }
 
 function readErrorCode(error: Record<string, unknown>): string | undefined {

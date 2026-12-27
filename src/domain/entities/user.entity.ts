@@ -152,43 +152,6 @@ export class User {
     return Result.ok(hash);
   }
 
-  private static validateRefreshTokenHash(
-    hash: string,
-  ): Result<string, DomainError> {
-    if (
-      typeof hash !== 'string' ||
-      hash.trim().length === 0 ||
-      hash.length < 20
-    ) {
-      return Result.fail(
-        DomainError.validation('Hash de token de refresco inválido'),
-      );
-    }
-    return Result.ok(hash);
-  }
-
-  private static validateRefreshTokenExpiresAt(
-    expiresAt: Date,
-  ): Result<Date, DomainError> {
-    if (!(expiresAt instanceof Date) || Number.isNaN(expiresAt.getTime())) {
-      return Result.fail(
-        DomainError.validation(
-          'La fecha de expiración del token de refresco es inválida',
-        ),
-      );
-    }
-
-    if (expiresAt.getTime() <= Date.now()) {
-      return Result.fail(
-        DomainError.validation(
-          'La fecha de expiración del token de refresco debe ser futura',
-        ),
-      );
-    }
-
-    return Result.ok(new Date(expiresAt.getTime()));
-  }
-
   /**
    * Valida y normaliza los datos de identidad sin exigir el hash.
    * Permite que el caso de uso devuelva 400 antes de consultar la BD.
@@ -345,46 +308,8 @@ export class User {
   }
 
   /**
-   * Registra un nuevo refresh token (rotación o sesión nueva). Solo existe una
-   * sesión activa por usuario: el login la abre con `revokeTokens()` +
-   * `setRefreshToken()` (versión nueva), y la persistencia atómica la hace
-   * `UserRepository.startSession`.
-   */
-  setRefreshToken(
-    hashedRefreshToken: string,
-    expiresAt: Date,
-  ): Result<User, DomainError> {
-    const hashResult = User.validateRefreshTokenHash(hashedRefreshToken);
-    if (hashResult.isFailure()) return Result.fail(hashResult.getError());
-
-    const expiresAtResult = User.validateRefreshTokenExpiresAt(expiresAt);
-    if (expiresAtResult.isFailure()) {
-      return Result.fail(expiresAtResult.getError());
-    }
-
-    return Result.ok(
-      this.copyWith({
-        hashedRefreshToken: hashResult.getValue(),
-        refreshTokenExpiresAt: expiresAtResult.getValue(),
-        updatedAt: new Date(),
-      }),
-    );
-  }
-
-  /** Cierra la sesión sin invalidar la versión de tokens. */
-  clearRefreshToken(): Result<User, DomainError> {
-    return Result.ok(
-      this.copyWith({
-        hashedRefreshToken: null,
-        refreshTokenExpiresAt: null,
-        updatedAt: new Date(),
-      }),
-    );
-  }
-
-  /**
-   * Invalida todos los tokens emitidos y cierra la sesión actual.
-   * El siguiente login emitirá tokens con la nueva versión.
+   * Invalida todos los tokens emitidos y cierra las sesiones de todos los
+   * dispositivos. El siguiente login emitirá tokens con la nueva versión.
    */
   revokeTokens(): Result<User, DomainError> {
     if (this._tokenVersion >= User.MAX_TOKEN_VERSION) {
@@ -402,21 +327,6 @@ export class User {
         refreshTokenExpiresAt: null,
         updatedAt: new Date(),
       }),
-    );
-  }
-
-  hasValidRefreshToken(now: Date = new Date()): boolean {
-    return (
-      this._hashedRefreshToken !== null &&
-      this._refreshTokenExpiresAt !== null &&
-      this._refreshTokenExpiresAt.getTime() > now.getTime()
-    );
-  }
-
-  isSessionExpired(now: Date = new Date()): boolean {
-    return (
-      this._refreshTokenExpiresAt === null ||
-      this._refreshTokenExpiresAt.getTime() <= now.getTime()
     );
   }
 

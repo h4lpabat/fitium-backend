@@ -10,6 +10,7 @@ import { RefreshTokenUseCase } from './refresh-token.use-case';
 import {
   FakeTokenService,
   InMemoryUserRepository,
+  InMemoryUserSessionRepository,
   USER_ID,
   makeRow,
 } from './testing/auth-fakes-spec';
@@ -34,49 +35,66 @@ class FakePasswordHasher implements PasswordHasher {
 
 describe('LoginUseCase', () => {
   let tokens: FakeTokenService;
-  let repo: InMemoryUserRepository;
+  let users: InMemoryUserRepository;
+  let sessions: InMemoryUserSessionRepository;
   let hasher: FakePasswordHasher;
   let useCase: LoginUseCase;
   let logger: FakeAppLogger;
+  let refresh: RefreshTokenUseCase;
+  const credentials = { email: 'ana@example.com', password: 'Secreta123!' };
 
   beforeEach(() => {
     tokens = new FakeTokenService();
     hasher = new FakePasswordHasher();
-    repo = new InMemoryUserRepository(makeRow({ tokenVersion: 5 }));
+    users = new InMemoryUserRepository(makeRow({ tokenVersion: 5 }));
+    sessions = new InMemoryUserSessionRepository(users);
     logger = new FakeAppLogger();
-    useCase = new LoginUseCase(repo, hasher, tokens, logger, FINGERPRINT_KEY);
+    useCase = new LoginUseCase(
+      users,
+      sessions,
+      hasher,
+      tokens,
+      logger,
+      FINGERPRINT_KEY,
+    );
+    refresh = new RefreshTokenUseCase(
+      users,
+      sessions,
+      tokens,
+      new FakeAppLogger(),
+    );
   });
 
-  it('guarda el sha256 del refresh (no bcrypt) y su expiración', async () => {
-    const result = await useCase.execute({
-      email: 'ana@example.com',
-      password: 'Secreta123!',
-    });
+  it('opens a session with the sha256 of the refresh (not bcrypt) and its expiration', async () => {
+    const result = await useCase.execute(credentials);
 
     expect(result.isSuccess()).toBe(true);
-    const { refreshToken } = result.getValue();
+    const { accessToken, refreshToken } = result.getValue();
 
-    expect(repo.row!.hashedRefreshToken).toBe(sha256(refreshToken));
-    expect(repo.row!.hashedRefreshToken).toMatch(/^[0-9a-f]{64}$/);
+    expect(sessions.rows.size).toBe(1);
+    const [session] = sessions.rows.values();
+    expect(session.userId).toBe(USER_ID);
+    expect(session.refreshTokenHash).toBe(sha256(refreshToken));
     expect(hasher.hashedInputs).not.toContain(refreshToken);
-    expect(repo.row!.refreshTokenExpiresAt!.getTime()).toBe(
+    expect(session.expiresAt.getTime()).toBe(
       tokens.decode(refreshToken)!.exp! * 1000,
     );
-    // Escritura parcial atómica: no reescribe el usuario completo. Abrir sesión
-    // incrementa tokenVersion (una sola sesión activa) y los tokens llevan la
-    // versión nueva.
-    expect(repo.fullUpdateCalls).toBe(0);
-    expect(repo.row!.tokenVersion).toBe(6);
-    expect(tokens.decode(refreshToken)!.tokenVersion).toBe(6);
-    expect(tokens.decode(result.getValue().accessToken)!.tokenVersion).toBe(6);
+    // Both tokens belong to that session and carry the current version, which
+    // the login does not raise.
+    for (const token of [accessToken, refreshToken]) {
+      expect(tokens.decode(token)).toMatchObject({
+        sub: USER_ID,
+        sessionId: session.id,
+        tokenVersion: 5,
+      });
+    }
+    expect(session.tokenVersion).toBe(5);
+    expect(users.row!.tokenVersion).toBe(5);
+    expect(users.fullUpdateCalls).toBe(0);
   });
 
-  it('el refresh emitido en el login sirve para una rotación', async () => {
-    const login = await useCase.execute({
-      email: 'ana@example.com',
-      password: 'Secreta123!',
-    });
-    const refresh = new RefreshTokenUseCase(repo, tokens, new FakeAppLogger());
+  it('the refresh issued by the login can be rotated', async () => {
+    const login = await useCase.execute(credentials);
 
     const result = await refresh.execute({
       refreshToken: login.getValue().refreshToken,
@@ -85,111 +103,78 @@ describe('LoginUseCase', () => {
     expect(result.isSuccess()).toBe(true);
   });
 
-  it('si tokenVersion cambió durante el login (revocación concurrente) no inicia sesión', async () => {
-    const original = repo.startSession.bind(repo);
-    repo.startSession = async (id, version, hash, expiresAt) => {
-      await repo.revokeAllSessions(id); // revocación que llega en medio
-      return original(id, version, hash, expiresAt);
-    };
+  it('if the token version changed during the login (concurrent revocation) it does not log in', async () => {
+    sessions.beforeOpen = () => users.raiseTokenVersion();
 
-    const result = await useCase.execute({
-      email: 'ana@example.com',
-      password: 'Secreta123!',
-    });
+    const result = await useCase.execute(credentials);
 
     expect(result.isFailure()).toBe(true);
+    expect(result.getError().kind).toBe('UNAUTHORIZED');
     expect(result.getError().code).toBe(AuthErrorCode.SESSION_REVOKED);
-    expect(repo.row!.tokenVersion).toBe(6);
-    expect(repo.row!.hashedRefreshToken).toBeNull();
+    expect(sessions.rows.size).toBe(0);
   });
 
-  describe('una sola sesión activa por usuario', () => {
-    const credentials = { email: 'ana@example.com', password: 'Secreta123!' };
+  it('repository failure while opening the session -> 503 without tokens nor success event', async () => {
+    sessions.open = async () =>
+      Result.fail(RepositoryError.unavailable('database down'));
 
-    it('un segundo login cierra la sesión anterior: su refresh da SESSION_REVOKED sin tocar la nueva', async () => {
-      const refresh = new RefreshTokenUseCase(repo, tokens, new FakeAppLogger());
+    const result = await useCase.execute(credentials);
 
+    expect(result.isFailure()).toBe(true);
+    expect(result.getError().kind).toBe('INFRASTRUCTURE');
+    expect(logger.entries).toEqual([]);
+  });
+
+  describe('several devices per user', () => {
+    it('a second login keeps the first session: both refreshes work', async () => {
       const deviceA = await useCase.execute(credentials);
-      expect(deviceA.isSuccess()).toBe(true);
-      expect(repo.row!.tokenVersion).toBe(6);
-
       const deviceB = await useCase.execute(credentials);
-      expect(deviceB.isSuccess()).toBe(true);
-      expect(repo.row!.tokenVersion).toBe(7);
-      const sessionB = { ...repo.row! };
-      expect(sessionB.hashedRefreshToken).toBe(
-        sha256(deviceB.getValue().refreshToken),
-      );
 
-      // El access token del dispositivo A lleva una versión que ya no es la
-      // del usuario: el guard lo rechaza (ver jwt-auth.guard.spec.ts).
-      expect(
-        tokens.decode(deviceA.getValue().accessToken)!.tokenVersion,
-      ).not.toBe(repo.row!.tokenVersion);
-
-      // El refresh de A no es "reutilización": no revoca la sesión de B.
-      const refreshA = await refresh.execute({
-        refreshToken: deviceA.getValue().refreshToken,
-      });
-      expect(refreshA.isFailure()).toBe(true);
-      expect(refreshA.getError().kind).toBe('UNAUTHORIZED');
-      expect(refreshA.getError().code).toBe(AuthErrorCode.SESSION_REVOKED);
-      expect(repo.row).toEqual(sessionB);
-
-      // B sigue renovando con normalidad.
-      const refreshB = await refresh.execute({
-        refreshToken: deviceB.getValue().refreshToken,
-      });
-      expect(refreshB.isSuccess()).toBe(true);
-      expect(repo.row!.tokenVersion).toBe(7);
-      expect(repo.row!.hashedRefreshToken).toBe(
-        sha256(refreshB.getValue().refreshToken),
-      );
+      expect(sessions.rows.size).toBe(2);
+      for (const device of [deviceA, deviceB]) {
+        const refreshed = await refresh.execute({
+          refreshToken: device.getValue().refreshToken,
+        });
+        expect(refreshed.isSuccess()).toBe(true);
+      }
+      expect(users.row!.tokenVersion).toBe(5);
     });
 
-    it('dos logins concurrentes: solo uno gana el CAS; el otro no emite tokens', async () => {
-      const [a, b] = await Promise.all([
+    it('two concurrent logins both succeed, each with its own session', async () => {
+      const results = await Promise.all([
         useCase.execute(credentials),
         useCase.execute(credentials),
       ]);
 
-      const successes = [a, b].filter((r) => r.isSuccess());
-      const failures = [a, b].filter((r) => r.isFailure());
-      expect(successes).toHaveLength(1);
-      expect(failures).toHaveLength(1);
-      expect(failures[0].getError().kind).toBe('UNAUTHORIZED');
-      expect(failures[0].getError().code).toBe(AuthErrorCode.SESSION_REVOKED);
-      // Un solo incremento y el hash guardado es el del ganador.
-      expect(repo.row!.tokenVersion).toBe(6);
-      expect(repo.row!.hashedRefreshToken).toBe(
-        sha256(successes[0].getValue().refreshToken),
-      );
+      expect(results.map((r) => r.isSuccess())).toEqual([true, true]);
+      expect(
+        [...sessions.rows.values()].map((s) => s.refreshTokenHash).sort(),
+      ).toEqual(results.map((r) => sha256(r.getValue().refreshToken)).sort());
     });
 
-    it('reutilización real (misma tokenVersion, hash ya rotado) sigue revocando todo', async () => {
-      const refresh = new RefreshTokenUseCase(repo, tokens, new FakeAppLogger());
-      const login = await useCase.execute(credentials);
-      const original = login.getValue().refreshToken;
+    it('real reuse (rotated hash) on one device leaves the other session alone', async () => {
+      const stolen = (await useCase.execute(credentials)).getValue();
+      const other = (await useCase.execute(credentials)).getValue();
+      await refresh.execute({ refreshToken: stolen.refreshToken });
 
-      const rotated = await refresh.execute({ refreshToken: original });
-      expect(rotated.isSuccess()).toBe(true);
+      const replay = await refresh.execute({
+        refreshToken: stolen.refreshToken,
+      });
 
-      const replay = await refresh.execute({ refreshToken: original });
-      expect(replay.isFailure()).toBe(true);
       expect(replay.getError().code).toBe(AuthErrorCode.REFRESH_TOKEN_REUSED);
-      expect(repo.row!.tokenVersion).toBe(7);
-      expect(repo.row!.hashedRefreshToken).toBeNull();
+      expect([...sessions.rows.keys()]).toEqual([
+        tokens.decode(other.refreshToken)!.sessionId,
+      ]);
+      expect(users.row!.tokenVersion).toBe(5);
     });
 
-    it('tokenVersion en el tope del INT: no abre sesión ni emite tokens', async () => {
-      repo.row!.tokenVersion = 2_147_483_647;
+    it('token version at the INT limit: the login works because it does not raise it', async () => {
+      users.row!.tokenVersion = 2_147_483_647;
 
       const result = await useCase.execute(credentials);
 
-      expect(result.isFailure()).toBe(true);
-      expect(result.getError().kind).toBe('CONFLICT');
-      expect(repo.row!.tokenVersion).toBe(2_147_483_647);
-      expect(repo.row!.hashedRefreshToken).toBeNull();
+      expect(result.isSuccess()).toBe(true);
+      expect(users.row!.tokenVersion).toBe(2_147_483_647);
     });
   });
 
@@ -201,10 +186,10 @@ describe('LoginUseCase', () => {
 
     expect(result.isFailure()).toBe(true);
     expect(result.getError().code).toBe(AuthErrorCode.INVALID_CREDENTIALS);
-    expect(repo.row!.hashedRefreshToken).toBeNull();
+    expect(sessions.rows.size).toBe(0);
   });
+
   describe('auditoría (logs)', () => {
-    const credentials = { email: 'ana@example.com', password: 'Secreta123!' };
     const fingerprint = loginFingerprint('ana@example.com', FINGERPRINT_KEY);
 
     /** Nada del correo ni de la contraseña puede aparecer en ninguna entrada. */
@@ -219,7 +204,7 @@ describe('LoginUseCase', () => {
 
     it('rechaza una clave de huella vacía al construirse', () => {
       expect(
-        () => new LoginUseCase(repo, hasher, tokens, logger, ''),
+        () => new LoginUseCase(users, sessions, hasher, tokens, logger, ''),
       ).toThrow();
     });
 
@@ -232,7 +217,7 @@ describe('LoginUseCase', () => {
       expect(logger.events()).toEqual(['auth.login.succeeded']);
     });
 
-    it('login correcto → info auth.login.succeeded con userId y si reemplazó una sesión activa', async () => {
+    it('successful login -> info auth.login.succeeded with userId and sessionId', async () => {
       const result = await useCase.execute(credentials);
 
       expect(result.isSuccess()).toBe(true);
@@ -241,25 +226,13 @@ describe('LoginUseCase', () => {
       expect(entry.level).toBe('info');
       expect(entry.data).toEqual({
         userId: USER_ID,
-        replacedActiveSession: false,
+        sessionId: [...sessions.rows.keys()][0],
       });
       expectNoPersonalData();
-      // Ni los tokens emitidos.
+      // Nor the issued tokens.
       const serialized = JSON.stringify(logger.entries);
       expect(serialized).not.toContain(result.getValue().accessToken);
       expect(serialized).not.toContain(result.getValue().refreshToken);
-    });
-
-    it('un segundo login registra replacedActiveSession = true (cerró la sesión del otro dispositivo)', async () => {
-      await useCase.execute(credentials);
-      logger.clear();
-
-      await useCase.execute(credentials);
-
-      expect(logger.find('auth.login.succeeded')!.data).toEqual({
-        userId: USER_ID,
-        replacedActiveSession: true,
-      });
     });
 
     it('correo desconocido → warn auth.login.failed unknown_user con huella y SIN userId', async () => {
@@ -274,7 +247,10 @@ describe('LoginUseCase', () => {
       expect(entry.level).toBe('warn');
       expect(entry.data).toEqual({
         reason: 'unknown_user',
-        loginFingerprint: loginFingerprint('nadie@example.com', FINGERPRINT_KEY),
+        loginFingerprint: loginFingerprint(
+          'nadie@example.com',
+          FINGERPRINT_KEY,
+        ),
       });
       expect(JSON.stringify(logger.entries).toLowerCase()).not.toContain(
         'nadie',
@@ -300,7 +276,7 @@ describe('LoginUseCase', () => {
     });
 
     it('cuenta desactivada → warn auth.login.failed inactive_user', async () => {
-      repo.row!.isActive = false;
+      users.row!.isActive = false;
 
       const result = await useCase.execute(credentials);
 
@@ -317,9 +293,7 @@ describe('LoginUseCase', () => {
     });
 
     it('CAS perdido (sesión cambiada durante el login) → warn session_conflict y NO succeeded', async () => {
-      repo.beforeStartSession = async () => {
-        await repo.revokeAllSessions(USER_ID);
-      };
+      sessions.beforeOpen = () => users.raiseTokenVersion();
 
       const result = await useCase.execute(credentials);
 
@@ -339,7 +313,7 @@ describe('LoginUseCase', () => {
       const bcryptFailure = await useCase.execute(credentials);
       expect(bcryptFailure.isFailure()).toBe(true);
 
-      repo.findByEmail = async () =>
+      users.findByEmail = async () =>
         Result.fail(RepositoryError.unavailable('BD caída'));
       const dbFailure = await useCase.execute(credentials);
       expect(dbFailure.isFailure()).toBe(true);

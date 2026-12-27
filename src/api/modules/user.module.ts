@@ -9,6 +9,7 @@ import { RegisterAdminUseCase } from 'src/application/use-cases/auth/register-ad
 import { ChangePasswordUseCase } from 'src/application/use-cases/user/change-password.use-case';
 import { TOKEN_SERVICE, TokenService } from 'src/domain/services/token.service';
 import { PrismaUserRepository } from 'src/infrastructure/persistence/prisma/prisma-user.repository';
+import { PrismaUserSessionRepository } from 'src/infrastructure/persistence/prisma/prisma-user-session.repository';
 import { BcryptPasswordHasher } from 'src/infrastructure/services/bcrypt-password-hasher.service';
 import { JwtTokenService } from 'src/infrastructure/services/jwt-token.service';
 import { PrismaModule } from 'src/prisma/prisma.module';
@@ -129,6 +130,7 @@ const EMAIL_CONFIG = Symbol('EMAIL_CONFIG');
       provide: LoginUseCase,
       useFactory: (
         userRepository: PrismaUserRepository,
+        sessionRepository: PrismaUserSessionRepository,
         passwordHasher: BcryptPasswordHasher,
         tokenService: TokenService,
         logger: AppLogger,
@@ -136,6 +138,7 @@ const EMAIL_CONFIG = Symbol('EMAIL_CONFIG');
       ) =>
         new LoginUseCase(
           userRepository,
+          sessionRepository,
           passwordHasher,
           tokenService,
           logger,
@@ -143,6 +146,7 @@ const EMAIL_CONFIG = Symbol('EMAIL_CONFIG');
         ),
       inject: [
         PrismaUserRepository,
+        PrismaUserSessionRepository,
         BcryptPasswordHasher,
         TOKEN_SERVICE,
         AppLogger,
@@ -151,18 +155,32 @@ const EMAIL_CONFIG = Symbol('EMAIL_CONFIG');
     },
     {
       provide: LogoutUseCase,
-      useFactory: (userRepository: PrismaUserRepository, logger: AppLogger) =>
-        new LogoutUseCase(userRepository, logger),
-      inject: [PrismaUserRepository, AppLogger],
+      useFactory: (
+        sessionRepository: PrismaUserSessionRepository,
+        logger: AppLogger,
+      ) => new LogoutUseCase(sessionRepository, logger),
+      inject: [PrismaUserSessionRepository, AppLogger],
     },
     {
       provide: RefreshTokenUseCase,
       useFactory: (
         userRepository: PrismaUserRepository,
+        sessionRepository: PrismaUserSessionRepository,
         tokenService: TokenService,
         logger: AppLogger,
-      ) => new RefreshTokenUseCase(userRepository, tokenService, logger),
-      inject: [PrismaUserRepository, TOKEN_SERVICE, AppLogger],
+      ) =>
+        new RefreshTokenUseCase(
+          userRepository,
+          sessionRepository,
+          tokenService,
+          logger,
+        ),
+      inject: [
+        PrismaUserRepository,
+        PrismaUserSessionRepository,
+        TOKEN_SERVICE,
+        AppLogger,
+      ],
     },
     {
       provide: ChangePasswordUseCase,

@@ -74,8 +74,11 @@ model User {
   email                 String    @unique @db.VarChar(150)
   passwordHash          String    @map("password_hash") @db.VarChar(255)
   isActive              Boolean   @default(true) @map("is_active")
+  // Legacy single-session columns: nothing reads them to decide whether a
+  // session is valid (see UserSession). Revocations still set them to null.
   hashedRefreshToken    String?   @map("hashed_refresh_token") @db.VarChar(255)
   refreshTokenExpiresAt DateTime? @map("refresh_token_expires_at")
+  // Raising it closes every session of the user at once.
   tokenVersion          Int       @default(0) @map("token_version")
   createdAt             DateTime  @default(now()) @map("created_at")
   updatedAt             DateTime  @updatedAt @map("updated_at")
@@ -88,6 +91,7 @@ model User {
   payments            Payment[]
   inventoryMovements  InventoryMovement[]
   passwordResetTokens PasswordResetToken[]
+  sessions            UserSession[]
 
   @@map("users")
 }
@@ -105,6 +109,23 @@ model PasswordResetToken {
 
   @@index([userId, createdAt])
   @@map("password_reset_tokens")
+}
+
+// One row per device where a user is logged in. It is valid while it is not
+// expired and its token_version is still the user's.
+model UserSession {
+  id               String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  userId           String   @map("user_id") @db.Uuid
+  tokenVersion     Int      @map("token_version")
+  refreshTokenHash String   @map("refresh_token_hash") @db.VarChar(64)
+  expiresAt        DateTime @map("expires_at")
+  createdAt        DateTime @default(now()) @map("created_at")
+  lastUsedAt       DateTime @map("last_used_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, lastUsedAt])
+  @@map("user_sessions")
 }
 
 model Customer {

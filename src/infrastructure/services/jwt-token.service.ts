@@ -8,6 +8,7 @@ import {
   TokenSubject,
   TokenType,
 } from '../../domain/services/token.service';
+import { UUID_PATTERN } from '../../shared/constants';
 
 /** Algoritmo fijado para los refresh tokens (firma y verificación). */
 const REFRESH_TOKEN_ALGORITHM = 'HS256';
@@ -35,6 +36,7 @@ export class JwtTokenService implements TokenService {
         sub: subject.sub,
         name: subject.name,
         tokenVersion: subject.tokenVersion,
+        sessionId: subject.sessionId,
         typ: 'refresh' satisfies TokenType,
         jti: randomUUID(),
       },
@@ -52,6 +54,7 @@ export class JwtTokenService implements TokenService {
     });
 
     this.assertTokenType(payload, 'access');
+    this.assertSessionId(payload);
     return payload;
   }
 
@@ -62,6 +65,7 @@ export class JwtTokenService implements TokenService {
     });
 
     this.assertTokenType(payload, 'refresh');
+    this.assertSessionId(payload);
 
     // Los refresh emitidos antes de la rotación no llevan jti ni tokenVersion
     // numérico: se rechazan y el usuario debe volver a iniciar sesión.
@@ -78,6 +82,19 @@ export class JwtTokenService implements TokenService {
 
   decode(token: string): TokenPayload | null {
     return this.jwtService.decode(token) as TokenPayload | null;
+  }
+
+  /**
+   * Tokens issued before sessions were per device carry no `sessionId`: they
+   * are rejected (401) and the user logs in again once.
+   */
+  private assertSessionId(payload: TokenPayload): void {
+    if (
+      typeof payload.sessionId !== 'string' ||
+      !UUID_PATTERN.test(payload.sessionId)
+    ) {
+      throw new Error('Token sin identificador de sesión');
+    }
   }
 
   private assertTokenType(payload: TokenPayload, expected: TokenType): void {

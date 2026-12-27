@@ -2,6 +2,8 @@ export interface TokenSubject {
   sub: string;
   name: string;
   tokenVersion: number;
+  /** `UserSession` (device) the token belongs to. */
+  sessionId: string;
 }
 
 export type TokenType = 'access' | 'refresh';

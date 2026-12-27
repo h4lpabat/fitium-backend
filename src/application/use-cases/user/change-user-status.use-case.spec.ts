@@ -13,6 +13,7 @@ import { RefreshTokenUseCase } from 'src/application/use-cases/auth/refresh-toke
 import {
   FakeTokenService,
   InMemoryUserRepository,
+  InMemoryUserSessionRepository,
   OTHER_USER_ID,
   USER_ID,
   makeRow,
@@ -21,6 +22,7 @@ import { RepositoryError } from 'src/domain/errors/repository.error';
 import { DeactivateUserOutcome } from 'src/domain/repositories/user.repository';
 import { PasswordHasher } from 'src/domain/services/password-hasher.service';
 import { PrismaUserRepository } from 'src/infrastructure/persistence/prisma/prisma-user.repository';
+import { PrismaUserSessionRepository } from 'src/infrastructure/persistence/prisma/prisma-user-session.repository';
 import { Result } from 'src/shared/result';
 import { ChangeUserStatusUseCase } from './change-user-status.use-case';
 
@@ -54,20 +56,28 @@ function setup(
 ) {
   const tokens = new FakeTokenService();
   const repo = new InMemoryUserRepository(target, admin ? [admin] : []);
+  const sessions = new InMemoryUserSessionRepository(repo);
   const logger = new FakeAppLogger();
   const useCase = new ChangeUserStatusUseCase(repo, logger);
   const login = new LoginUseCase(
     repo,
+    sessions,
     new AcceptingHasher(),
     tokens,
     new FakeAppLogger(),
     'clave-huella-spec',
   );
-  const refresh = new RefreshTokenUseCase(repo, tokens, new FakeAppLogger());
+  const refresh = new RefreshTokenUseCase(
+    repo,
+    sessions,
+    tokens,
+    new FakeAppLogger(),
+  );
   const guard = new JwtAuthGuard(
     tokens,
     { getAllAndOverride: () => false } as unknown as Reflector,
     repo as unknown as PrismaUserRepository,
+    sessions as unknown as PrismaUserSessionRepository,
     new FakeAppLogger(),
   );
   const deactivate = (targetUserId = USER_ID, actorUserId = ADMIN_ID) =>
@@ -78,6 +88,7 @@ function setup(
   return {
     tokens,
     repo,
+    sessions,
     logger,
     useCase,
     login,
@@ -122,7 +133,7 @@ describe('ChangeUserStatusUseCase', () => {
         hashedRefreshToken: null,
         refreshTokenExpiresAt: null,
       });
-      // Una sola escritura (no updateStatus + revokeAllSessions por separado).
+      // Una sola escritura (no updateStatus + revocación por separado).
       expect(spy).toHaveBeenCalledTimes(1);
       expect(spy).toHaveBeenCalledWith(USER_ID, ADMIN_ID);
       expect(repo.updateStatusCalls).toBe(0);
@@ -345,15 +356,8 @@ describe('ChangeUserStatusUseCase', () => {
     });
 
     it('usuario desactivado con el antiguo updateStatus (sesión intacta): reactivar tampoco la revive', async () => {
-      const { repo, tokens, guard, refresh, activate } = setup(
+      const { repo, login, guard, refresh, activate } = setup(
         makeRow({ tokenVersion: 4 }),
-      );
-      const login = new LoginUseCase(
-        repo,
-        new AcceptingHasher(),
-        tokens,
-        new FakeAppLogger(),
-        'clave-huella-spec',
       );
       const session = (await login.execute(credentials)).getValue();
       // Estado heredado: isActive=false pero versión y hash sin tocar.
@@ -373,10 +377,10 @@ describe('ChangeUserStatusUseCase', () => {
   });
 
   describe('login concurrente con la desactivación', () => {
-    it('la desactivación confirma entre la lectura del login y su CAS: el login falla y no queda sesión', async () => {
-      const { repo, login, deactivate, activate } = setup();
-      repo.beforeStartSession = async () => {
-        repo.beforeStartSession = undefined;
+    it('a deactivation that commits between the read and the write of the login: the login fails and leaves no session', async () => {
+      const { repo, sessions, login, deactivate, activate } = setup();
+      sessions.beforeOpen = async () => {
+        sessions.beforeOpen = undefined;
         expect((await deactivate()).isSuccess()).toBe(true);
       };
 
@@ -385,11 +389,11 @@ describe('ChangeUserStatusUseCase', () => {
       expect(result.isFailure()).toBe(true);
       expect(result.getError().code).toBe(AuthErrorCode.SESSION_REVOKED);
       expect(repo.row!.isActive).toBe(false);
-      expect(repo.row!.hashedRefreshToken).toBeNull();
+      expect(sessions.rows.size).toBe(0);
 
-      // Ni siquiera al reactivar aparece una sesión.
+      // Not even activating the user again brings a session back.
       await activate();
-      expect(repo.row!.hashedRefreshToken).toBeNull();
+      expect(sessions.rows.size).toBe(0);
     });
 
     it('el login confirma antes que la desactivación: su sesión queda revocada', async () => {
@@ -416,37 +420,33 @@ describe('ChangeUserStatusUseCase', () => {
       expect(result.getError().code).toBe(AuthErrorCode.INACTIVE_ACCOUNT);
     });
 
-    it('startSession exige isActive aunque la versión no haya cambiado', async () => {
-      const { repo, login } = setup();
-      // Inactivo sin cambio de versión (p. ej. el antiguo updateStatus).
-      repo.beforeStartSession = () => {
+    it('opening a session requires an active user even if the version did not change', async () => {
+      const { repo, sessions, login } = setup();
+      // Inactive without a version change (e.g. the old updateStatus).
+      sessions.beforeOpen = () => {
         repo.row!.isActive = false;
       };
 
       const result = await login.execute(credentials);
 
       expect(result.isFailure()).toBe(true);
-      expect(repo.row!.hashedRefreshToken).toBeNull();
+      expect(sessions.rows.size).toBe(0);
       expect(repo.row!.tokenVersion).toBe(4);
     });
 
-    it('rotateRefreshToken exige isActive aunque versión y hash coincidan', async () => {
-      const { repo, login } = setup();
-      const session = (await login.execute(credentials)).getValue();
-      const storedHash = repo.row!.hashedRefreshToken!;
+    it('rotating a session requires an active user even if version and hash match', async () => {
+      const { repo, sessions, login } = setup();
+      await login.execute(credentials);
+      const [stored] = sessions.rows.values();
       repo.row!.isActive = false;
 
-      const rotated = await repo.rotateRefreshToken(
-        USER_ID,
-        repo.row!.tokenVersion,
-        storedHash,
-        'b'.repeat(64),
-        new Date(Date.now() + 60_000),
+      const rotated = await sessions.rotate(
+        stored.renew('b'.repeat(64), new Date(Date.now() + 60_000)).getValue(),
+        stored.refreshTokenHash,
       );
 
-      expect(session.refreshToken).toBeDefined();
       expect(rotated.getValue()).toBe(false);
-      expect(repo.row!.hashedRefreshToken).toBe(storedHash);
+      expect(sessions.rows.get(stored.id)).toBe(stored);
     });
   });
 
@@ -519,9 +519,7 @@ describe('ChangeUserStatusUseCase', () => {
         'actor_inactive',
         async (s: ReturnType<typeof setup>) => {
           s.repo.deactivateAndRevokeSessions = async () =>
-            Result.ok<DeactivateUserOutcome, RepositoryError>(
-              'ACTOR_INACTIVE',
-            );
+            Result.ok<DeactivateUserOutcome, RepositoryError>('ACTOR_INACTIVE');
           return s.deactivate();
         },
       ],
