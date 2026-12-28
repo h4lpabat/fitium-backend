@@ -22,7 +22,7 @@ describe('buildPasswordResetEmail', () => {
     const email = buildPasswordResetEmail('ana@example.com', link);
 
     expect(email.to).toBe('ana@example.com');
-    expect(email.subject).toBe('Restablece tu contraseña de Fitium');
+    expect(email.subject).toBe('Restablece tu contraseña de Fierki');
   });
 
   it('includes the link and the expiry notice in both bodies', () => {
@@ -30,8 +30,10 @@ describe('buildPasswordResetEmail', () => {
 
     expect(email.text).toContain(link);
     expect(email.text).toContain('vence en 30 minutos');
+    expect(email.text).toContain('tu contraseña de Fierki.');
     expect(email.html).toContain(`href="${link}"`);
     expect(email.html).toContain('vence en 30 minutos');
+    expect(email.html).toContain('tu contraseña de Fierki.');
   });
 
   it('escapes the link inside the html body', () => {

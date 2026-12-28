@@ -26,14 +26,14 @@ export function buildPasswordResetEmail(
   link: string,
 ): OutgoingEmail {
   const intro =
-    'Recibimos una solicitud para restablecer tu contraseña de Fitium.';
+    'Recibimos una solicitud para restablecer tu contraseña de Fierki.';
   const expiry = `El enlace vence en ${PASSWORD_RESET_TOKEN_TTL_MINUTES} minutos y solo se puede usar una vez.`;
   const ignore = 'Si no fuiste tú, puedes ignorar este correo.';
   const safeLink = escapeHtml(link);
 
   return {
     to,
-    subject: 'Restablece tu contraseña de Fitium',
+    subject: 'Restablece tu contraseña de Fierki',
     text: [intro, link, expiry, ignore].join('\n\n'),
     html: [
       `<p>${intro}</p>`,

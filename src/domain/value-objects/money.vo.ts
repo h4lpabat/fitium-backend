@@ -1,5 +1,5 @@
 /**
- * Reglas monetarias compartidas de Fitium.
+ * Reglas monetarias compartidas de Fierki.
  *
  * Toda la aplicación opera en pesos colombianos (COP), por lo que los importes
  * se representan como números enteros y nunca usan centavos.
